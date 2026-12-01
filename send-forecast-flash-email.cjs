@@ -185,9 +185,9 @@ async function ensureSessionUnlocked(page) {
  * _buildForecastFlashEmailPack): html2canvas page1+page2, jsPDF PDFs, HTML body.
  */
 async function captureAllVenues(toList, ccList, mode) {
-  /* mode 'pm' = afternoon pack (3 high-level location images, no Basel); default = morning pack. */
+  /* mode 'pm' = afternoon pack (one BASEL Tracker page: now vs morning vs yesterday); default = morning pack. */
   const packFn = mode === 'pm' ? '_buildForecastAfternoonPack' : '_buildForecastFlashEmailPack';
-  const minResults = 3;
+  const minResults = mode === 'pm' ? 1 : 3;
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1100 } });
