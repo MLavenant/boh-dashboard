@@ -184,7 +184,10 @@ async function ensureSessionUnlocked(page) {
  * Drive the same path as Forecast → "Send all emails" (prepareForecastFlashEmail /
  * _buildForecastFlashEmailPack): html2canvas page1+page2, jsPDF PDFs, HTML body.
  */
-async function captureAllVenues(toList, ccList) {
+async function captureAllVenues(toList, ccList, mode) {
+  /* mode 'pm' = afternoon pack (3 high-level location images, no Basel); default = morning pack. */
+  const packFn = mode === 'pm' ? '_buildForecastAfternoonPack' : '_buildForecastFlashEmailPack';
+  const minResults = 3;
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1100 } });
@@ -195,22 +198,22 @@ async function captureAllVenues(toList, ccList) {
     log(`Opening ${url}`);
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await ensureSessionUnlocked(page);
-    await page.waitForFunction(() => {
-      return typeof window._buildForecastFlashEmailPack === 'function'
+    await page.waitForFunction((fn) => {
+      return typeof window[fn] === 'function'
         && !!(window._fbReady || window._forecastLive);
-    }, { timeout: 120000 });
+    }, packFn, { timeout: 120000 });
     await page.waitForTimeout(2500);
     await ensureSessionUnlocked(page);
 
-    log('Running dashboard Send-all-emails pack (_buildForecastFlashEmailPack)…');
-    const pack = await page.evaluate(async (opts) => {
-      if (typeof window._buildForecastFlashEmailPack !== 'function') {
-        throw new Error('_buildForecastFlashEmailPack missing — deploy dashboard with Send-all API');
+    log(`Running dashboard pack (${packFn})…`);
+    const pack = await page.evaluate(async ({ fn, opts }) => {
+      if (typeof window[fn] !== 'function') {
+        throw new Error(fn + ' missing — deploy dashboard with the forecast pack API');
       }
-      return await window._buildForecastFlashEmailPack(opts);
-    }, { to: toList || FCAST_TO, cc: ccList || FCAST_CC });
+      return await window[fn](opts);
+    }, { fn: packFn, opts: { to: toList || FCAST_TO, cc: ccList || FCAST_CC } });
 
-    if (!pack || !Array.isArray(pack.results) || pack.results.length < 3) {
+    if (!pack || !Array.isArray(pack.results) || pack.results.length < minResults) {
       const n = pack && pack.results ? pack.results.length : 0;
       throw new Error(`Incomplete forecast pack from Send-all path (${n} venues)`);
     }
@@ -462,7 +465,7 @@ async function runUpdate2() {
 
   try {
     const to = UPDATE2_TEST ? [ALERT_TO] : UPDATE2_TO;
-    const pack = await captureAllVenues(to, []);
+    const pack = await captureAllVenues(to, [], 'pm');
     const base = pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
     const subject = `${UPDATE2_TEST ? 'TEST - ' : ''}UPDATE #2 : ${base}`;
     const asOf = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
@@ -470,8 +473,7 @@ async function runUpdate2() {
       + (UPDATE2_TEST ? '<p style="color:#b91c1c;font-weight:700">TEST copy: sent to Matthias only.</p>' : '');
     let html = String(pack.htmlBody || '');
     if (!html.includes('<p>Hi team,</p>')) throw new Error('Unexpected flash body (no greeting) — refusing to send');
-    html = html.replace('<p>Hi team,</p>', banner + '<p>Hi team,</p>')
-      .replace('Please find below our booking performance as of', 'Here is our updated booking performance as of');
+    html = html.replace('<p>Hi team,</p>', banner + '<p>Hi team,</p>');
     await sendFlashEmail(pack, { to, cc: [], subject, html });
     if (!UPDATE2_TEST) {
       await fbPut(statusPath, { ...statusBase, ok: true, sent: true, subject, recipients: to.length, message: `Sent: ${subject}` });
