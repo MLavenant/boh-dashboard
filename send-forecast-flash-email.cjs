@@ -49,6 +49,26 @@ const FCAST_CC = [
   'gabrielle@rivieradininggroup.com'
 ];
 
+/* UPDATE #2: a second flash on weekday afternoons (default 5 PM ET), same pack and same subject,
+   with "UPDATE #2" in front. The 9:00 / 9:30 flash above is unchanged.
+   Run with FORECAST_EMAIL_MODE=update2 (send-forecast-update2-local.ps1 does this).
+   FORECAST_UPDATE2_TEST=1 sends only to ALERT_TO, skips the time/once-a-day gates, and writes no status. */
+const MODE = String(process.env.FORECAST_EMAIL_MODE || '').trim().toLowerCase();
+const UPDATE2_HOUR_ET = Number(process.env.FORECAST_UPDATE2_HOUR || 17);
+const UPDATE2_TEST = String(process.env.FORECAST_UPDATE2_TEST || '').trim() === '1';
+/* The UPDATE #2 distribution list is private (this repo is public). It lives in update2-recipients.txt next to this
+   script (one address per line, gitignored) or in FORECAST_UPDATE2_TO (';' separated). */
+function loadUpdate2Recipients() {
+  let raw = String(process.env.FORECAST_UPDATE2_TO || '').trim();
+  if (!raw) {
+    try { raw = fs.readFileSync(path.join(__dirname, 'update2-recipients.txt'), 'utf8'); } catch (_) { raw = ''; }
+  }
+  const seen = new Set();
+  return raw.split(/[;\r\n,]+/).map(s => s.trim()).filter(s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
+    .filter(s => { const k = s.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+const UPDATE2_TO = MODE === 'update2' ? loadUpdate2Recipients() : [];
+
 function log(msg) {
   console.log(`[forecast-email ${new Date().toISOString()}] ${msg}`);
 }
@@ -164,7 +184,7 @@ async function ensureSessionUnlocked(page) {
  * Drive the same path as Forecast → "Send all emails" (prepareForecastFlashEmail /
  * _buildForecastFlashEmailPack): html2canvas page1+page2, jsPDF PDFs, HTML body.
  */
-async function captureAllVenues() {
+async function captureAllVenues(toList, ccList) {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1100 } });
@@ -188,7 +208,7 @@ async function captureAllVenues() {
         throw new Error('_buildForecastFlashEmailPack missing — deploy dashboard with Send-all API');
       }
       return await window._buildForecastFlashEmailPack(opts);
-    }, { to: FCAST_TO, cc: FCAST_CC });
+    }, { to: toList || FCAST_TO, cc: ccList || FCAST_CC });
 
     if (!pack || !Array.isArray(pack.results) || pack.results.length < 3) {
       const n = pack && pack.results ? pack.results.length : 0;
@@ -246,9 +266,13 @@ async function sendViaGraph(opts) {
   }
 }
 
-async function sendFlashEmail(pack) {
-  const subject = pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
-  const baseHtml = pack.htmlBody || '';
+/* o (optional, UPDATE #2): { to, cc, subject, html } override the 9:00 defaults and skip the TEST footer. */
+async function sendFlashEmail(pack, o) {
+  o = o || {};
+  const subject = o.subject || pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
+  const baseHtml = o.html || pack.htmlBody || '';
+  const toList = o.to || FCAST_TO;
+  const ccList = o.cc !== undefined ? o.cc : FCAST_CC;
 
   if (VIA === 'outlook') {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rdg-fcast-'));
@@ -258,7 +282,7 @@ async function sendFlashEmail(pack) {
     if (/data:image\//i.test(baseHtml)) {
       throw new Error('Forecast HTML must use cid: inline images (Send-all style), not data URIs');
     }
-    fs.writeFileSync(htmlPath, htmlForOutlookCid(baseHtml), 'utf8');
+    fs.writeFileSync(htmlPath, o.html ? baseHtml : htmlForOutlookCid(baseHtml), 'utf8');
     const attachmentPaths = [];
     const inlinePaths = [];
     pack.results.forEach(r => {
@@ -273,8 +297,8 @@ async function sendFlashEmail(pack) {
     });
     if (!inlinePaths.length) throw new Error('No inline CID images — refusing send');
     outlookSend({
-      to: FCAST_TO,
-      cc: FCAST_CC,
+      to: toList,
+      cc: ccList,
       subject,
       htmlBody: htmlPath,
       inlinePaths,
@@ -307,8 +331,8 @@ async function sendFlashEmail(pack) {
     });
   });
   await sendViaGraph({
-    to: FCAST_TO,
-    cc: FCAST_CC,
+    to: toList,
+    cc: ccList,
     subject,
     htmlBody,
     attachments,
@@ -317,14 +341,18 @@ async function sendFlashEmail(pack) {
   return subject;
 }
 
-async function sendFailureAlert(reason) {
+async function sendFailureAlert(reason, which) {
   const day = miamiToday();
+  const upd = which === 'update2';
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1c1c1e;line-height:1.5">
-    <p>Forecast flash email did <b>not</b> send for <b>${day}</b>.</p>
+    <p>Forecast flash ${upd ? '<b>UPDATE #2</b> ' : ''}email did <b>not</b> send for <b>${day}</b>.</p>
     <p><b>Reason:</b> ${String(reason || 'unknown').replace(/[<>&]/g, s => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[s]))}</p>
-    <p>Checked Mon–Fri at 9:00 ET, then again at 9:30 ET. Only one flash email is sent per day when FourVenues (Forecast BS Actual) is OK.</p>
+    <p>${upd
+      ? `UPDATE #2 is checked Mon–Fri at ${UPDATE2_HOUR_ET}:00 ET. Only one is sent per day when FourVenues (Forecast BS Actual) is OK.`
+      : 'Checked Mon–Fri at 9:00 ET, then again at 9:30 ET. Only one flash email is sent per day when FourVenues (Forecast BS Actual) is OK.'}</p>
     <p>Dashboard System page → FourVenues / Forecast email status for details.</p>
   </div>`;
+  const alertSubject = upd ? `ALERT: Forecast flash UPDATE #2 failed · ${day}` : `ALERT: Forecast flash email failed · ${day}`;
 
   if (VIA === 'outlook') {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rdg-fcast-alert-'));
@@ -332,7 +360,7 @@ async function sendFailureAlert(reason) {
     fs.writeFileSync(htmlPath, html, 'utf8');
     outlookSend({
       to: [ALERT_TO],
-      subject: `ALERT: Forecast flash email failed · ${day}`,
+      subject: alertSubject,
       htmlBody: htmlPath,
       attachmentPaths: [],
       alertOnly: true
@@ -343,7 +371,7 @@ async function sendFailureAlert(reason) {
 
   await sendViaGraph({
     to: [ALERT_TO],
-    subject: `ALERT: Forecast flash email failed · ${day}`,
+    subject: alertSubject,
     htmlBody: html,
     saveToSentItems: true
   });
@@ -358,10 +386,110 @@ function resolveAttempt(et) {
   return '900';
 }
 
+/**
+ * UPDATE #2: weekday afternoon re-send of the same flash to the wider list.
+ * Gates: Mon–Fri, at/after UPDATE2_HOUR_ET, FourVenues OK for today, at most one per Miami day.
+ * Returns the process exit code.
+ */
+async function runUpdate2() {
+  const et = etParts();
+  const day = et.date;
+  const force = String(process.env.FORECAST_EMAIL_FORCE || '').trim() === '1';
+  const hhmm = `${String(et.hour).padStart(2, '0')}:${String(et.minute).padStart(2, '0')}`;
+  log(`UPDATE #2 · ET ${et.weekday} ${day} ${hhmm} · via=${VIA}${UPDATE2_TEST ? ' · TEST (Matthias only)' : ''}`);
+
+  if (VIA !== 'outlook') { log('UPDATE #2 needs FORECAST_EMAIL_VIA=outlook — skip'); return 0; }
+  if (!UPDATE2_TEST && !UPDATE2_TO.length) {
+    const why = 'No UPDATE #2 recipients: update2-recipients.txt is missing or empty on this PC';
+    console.error(why);
+    try { await sendFailureAlert(why, 'update2'); } catch (_) {}
+    return 1;
+  }
+  if (!UPDATE2_TEST && !force) {
+    if (et.dow < 1 || et.dow > 5) { log('Weekend — skip'); return 0; }
+    if (et.mins < UPDATE2_HOUR_ET * 60) { log(`Before ${UPDATE2_HOUR_ET}:00 ET — skip`); return 0; }
+  }
+
+  const statusPath = '/rdg/scrapeStatus/forecastEmailUpdate2';
+  let prev = null;
+  try { prev = await fbGet(statusPath); } catch (e) { log(`Status read warn: ${e.message}`); }
+  if (!UPDATE2_TEST && !force && prev && prev.miamiDay === day && (prev.sent === true || prev.failedAlertSent === true)) {
+    log('UPDATE #2 already handled today — one max, skip');
+    return 0;
+  }
+
+  const statusBase = {
+    schedule: `Mon–Fri ${UPDATE2_HOUR_ET}:00 ET · UPDATE #2 · only if FourVenues OK · max 1/day`,
+    what: 'Forecast flash UPDATE #2 via local Outlook',
+    via: VIA,
+    miamiDay: day,
+    at: new Date().toISOString(),
+    atLocal: new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
+  };
+
+  let fv = null;
+  try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); } catch (e) { log(`FourVenues status read failed: ${e.message}`); }
+  let fvOk = !!(fv && fv.ok === true && fv.miamiDay === day);
+  if (!fvOk && !UPDATE2_TEST && !force) {
+    const deadline = Date.now() + 12 * 60 * 1000;
+    log('Waiting up to 12 minutes for the FourVenues pull…');
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 30000));
+      try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); } catch (_) {}
+      if (fv && fv.ok === true && fv.miamiDay === day) { fvOk = true; break; }
+    }
+  }
+  log(`FourVenues ok=${fvOk || UPDATE2_TEST || force}`);
+
+  async function failed(reason) {
+    console.error(reason);
+    if (UPDATE2_TEST) return 1;
+    try {
+      await sendFailureAlert(reason, 'update2');
+      await fbPut(statusPath, { ...statusBase, ok: false, sent: false, failedAlertSent: true, message: reason, error: reason });
+    } catch (e2) {
+      await fbPut(statusPath, { ...statusBase, ok: false, sent: false, failedAlertSent: false, error: `${reason} | alert: ${e2.message}` });
+      return 1;
+    }
+    return 0;
+  }
+
+  if (!fvOk && !UPDATE2_TEST && !force) {
+    return await failed(!fv
+      ? 'FourVenues status missing'
+      : (fv.ok === false ? `FourVenues failed: ${fv.error || fv.message || 'ok=false'}` : `FourVenues not refreshed for today (status day ${fv.miamiDay || 'n/a'})`));
+  }
+
+  try {
+    const to = UPDATE2_TEST ? [ALERT_TO] : UPDATE2_TO;
+    const pack = await captureAllVenues(to, []);
+    const base = pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
+    const subject = `${UPDATE2_TEST ? 'TEST - ' : ''}UPDATE #2 : ${base}`;
+    const asOf = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+    const banner = `<p style="margin:0 0 12px;padding:8px 12px;background:#fef3c7;border-left:4px solid #d97706;border-radius:4px;font-size:14px;font-weight:700;color:#92400e">UPDATE #2 &middot; refreshed as of ${asOf} ET</p>`
+      + (UPDATE2_TEST ? '<p style="color:#b91c1c;font-weight:700">TEST copy: sent to Matthias only.</p>' : '');
+    let html = String(pack.htmlBody || '');
+    if (!html.includes('<p>Hi team,</p>')) throw new Error('Unexpected flash body (no greeting) — refusing to send');
+    html = html.replace('<p>Hi team,</p>', banner + '<p>Hi team,</p>')
+      .replace('Please find below our booking performance as of', 'Here is our updated booking performance as of');
+    await sendFlashEmail(pack, { to, cc: [], subject, html });
+    if (!UPDATE2_TEST) {
+      await fbPut(statusPath, { ...statusBase, ok: true, sent: true, subject, recipients: to.length, message: `Sent: ${subject}` });
+    }
+    log(`UPDATE #2 sent OK: ${subject} → ${to.length} recipient(s)`);
+    return 0;
+  } catch (e) {
+    return await failed(e.message);
+  }
+}
+
 (async () => {
   if (VIA === 'skip') {
     log('FORECAST_EMAIL_VIA=skip — cloud Graph send disabled (use local Outlook)');
     process.exit(0);
+  }
+  if (MODE === 'update2') {
+    process.exit(await runUpdate2());
   }
 
   const et = etParts();
