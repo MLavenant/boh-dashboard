@@ -503,6 +503,10 @@ async function runUpdate2() {
     log('Weekend — skip');
     process.exit(0);
   }
+  if (day < LIVE_FROM && String(process.env.FORECAST_EMAIL_FORCE || '').trim() !== '1') {
+    log(`Morning flash goes live ${LIVE_FROM} — no send today`);
+    process.exit(0);
+  }
   if (et.mins < 9 * 60) {
     log('Before 9:00 ET — skip (flash email window is 9:00 / 9:30 only)');
     process.exit(0);
