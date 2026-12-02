@@ -49,12 +49,12 @@ const FCAST_CC = [
   'gabrielle@rivieradininggroup.com'
 ];
 
-/* UPDATE #2: a second flash on weekday afternoons (default 5 PM ET), same pack and same subject,
+/* UPDATE #2: a second flash on weekday afternoons (default 7 PM ET), same pack and same subject,
    with "UPDATE #2" in front. The 9:00 / 9:30 flash above is unchanged.
    Run with FORECAST_EMAIL_MODE=update2 (send-forecast-update2-local.ps1 does this).
    FORECAST_UPDATE2_TEST=1 sends only to ALERT_TO, skips the time/once-a-day gates, and writes no status. */
 const MODE = String(process.env.FORECAST_EMAIL_MODE || '').trim().toLowerCase();
-const UPDATE2_HOUR_ET = Number(process.env.FORECAST_UPDATE2_HOUR || 17);
+const UPDATE2_HOUR_ET = Number(process.env.FORECAST_UPDATE2_HOUR || 19);
 const UPDATE2_TEST = String(process.env.FORECAST_UPDATE2_TEST || '').trim() === '1';
 /* The UPDATE #2 distribution list is private (this repo is public). It lives in update2-recipients.txt next to this
    script (one address per line, gitignored) or in FORECAST_UPDATE2_TO (';' separated). */
@@ -467,9 +467,9 @@ async function runUpdate2() {
     const to = UPDATE2_TEST ? [ALERT_TO] : UPDATE2_TO;
     const pack = await captureAllVenues(to, [], 'pm');
     const base = pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
-    const subject = `${UPDATE2_TEST ? 'TEST - ' : ''}UPDATE #2 : ${base}`;
+    const subject = `${UPDATE2_TEST ? 'TEST - ' : ''}${base}`;
     const asOf = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-    const banner = `<p style="margin:0 0 12px;padding:8px 12px;background:#fef3c7;border-left:4px solid #d97706;border-radius:4px;font-size:14px;font-weight:700;color:#92400e">UPDATE #2 &middot; refreshed as of ${asOf} ET</p>`
+    const banner = `<p style="margin:0 0 12px;padding:8px 12px;background:#fef3c7;border-left:4px solid #d97706;border-radius:4px;font-size:14px;font-weight:700;color:#92400e">Update &middot; refreshed as of ${asOf} ET</p>`
       + (UPDATE2_TEST ? '<p style="color:#b91c1c;font-weight:700">TEST copy: sent to Matthias only.</p>' : '');
     let html = String(pack.htmlBody || '');
     if (!html.includes('<p>Hi team,</p>')) throw new Error('Unexpected flash body (no greeting) — refusing to send');

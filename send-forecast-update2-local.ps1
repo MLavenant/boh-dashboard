@@ -1,11 +1,11 @@
 #Requires -Version 5.1
 <#
-  Weekday UPDATE #2 of the Forecast flash (default 5:00 PM ET).
+  Weekday 'Update BASEL TRACKER FLASH' (default 7:00 PM ET): Basel Tracker, now vs this morning vs yesterday.
   1) Refresh FourVenues + Toast in the cloud (same as the morning pull, fv=now) and wait for it to finish.
-  2) Send the flash again via local Outlook with "UPDATE #2" in the subject, to the wider list.
+  2) Send the Basel update via local Outlook, subject "Update BASEL TRACKER FLASH", to the wider list.
 
   The 9:00 / 9:30 flash is untouched (trigger-rdg-retry-and-forecast-email.ps1).
-  Gates live in send-forecast-flash-email.cjs (FORECAST_EMAIL_MODE=update2): Mon-Fri, after 5 PM ET,
+  Gates live in send-forecast-flash-email.cjs (FORECAST_EMAIL_MODE=update2): Mon-Fri, after 7 PM ET,
   FourVenues OK for today, one per Miami day. A failure sends one alert to Matthias.
 
   Manual test to Matthias only (no status written, no gates):
