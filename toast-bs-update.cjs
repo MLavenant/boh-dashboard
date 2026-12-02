@@ -382,6 +382,9 @@ async function fetchBsSales(venueKey, dates, showDates) {
       _source: "toast_excel_bs",
       _period: isoWeekKey(date),
     };
+    /* Per-table sales for night-data.cjs. Non-enumerable, so toastVipNights JSON is unchanged. */
+    Object.defineProperty(nights[date], '_byTable', { value: byTable, enumerable: false });
+    Object.defineProperty(nights[date], '_tierMap', { value: tierMap, enumerable: false });
 
     if (total > 0 || forcedShow) {
       log(`  ${cfg.label} | ${date} → $${byDate[date].toLocaleString()} · VIP sold ${vipSold}/${vipInv}${forcedShow ? " · show-day" : ""}`);
@@ -528,7 +531,7 @@ function updateSchedInHtml(html, salesByVenueDate) {
   return { html, count, changed, updates };
 }
 
-(async () => {
+async function main() {
   log("=== Toast BS Actual + VIP Tiers Update Starting ===");
 
   const dates = getRelevantDates();
@@ -709,7 +712,16 @@ function updateSchedInHtml(html, salesByVenueDate) {
 
   log("\n=== Toast BS + VIP Tiers Update Complete ===");
   if (!toastOk) process.exitCode = 1;
-})().catch(e => {
-  console.error(e);
-  process.exit(1);
-});
+}
+
+if (require.main === module) {
+  main().catch(e => {
+    console.error(e);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  main, VENUES, fetchBsSales, loadScheduledShowDates, loadFirebaseShowDates, shouldFetchToastDay,
+  fbGet, fbPut, miamiToday, shift, eventKey, isoWeekKey, sleep, log
+};

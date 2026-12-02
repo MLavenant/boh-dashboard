@@ -1,0 +1,61 @@
+name: RDG Night DATA
+
+# Saves every night to Firebase (nightData / nightDetail), outside the rdg/ tree:
+#   Toast: tables sold, sales per table, tiers
+#   FourVenues: tables sold, price, tier mix, when each table was sold
+# Nights older than 3 days are marked final and are never rewritten.
+#
+# Daily run: last 10 nights. Manual run: set from/to to backfill.
+
+on:
+  schedule:
+    - cron: "45 14 * * *"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "First night (YYYY-MM-DD). Leave empty for the last 10 nights."
+        required: false
+        default: ""
+      to:
+        description: "Last night (YYYY-MM-DD). Leave empty for yesterday."
+        required: false
+        default: ""
+      force:
+        description: "Also re-read nights already marked final"
+        required: false
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
+
+jobs:
+  night-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install deps
+        run: npm ci || npm install
+
+      - name: Save nights (Toast + FourVenues)
+        env:
+          TOAST_CLIENT_ID: ${{ secrets.TOAST_CLIENT_ID }}
+          TOAST_API_SECRET: ${{ secrets.TOAST_API_SECRET }}
+          FV_API_KEY_MILA: ${{ secrets.FV_API_KEY_MILA }}
+          FV_API_KEY_CASA_NEOS: ${{ secrets.FV_API_KEY_CASA_NEOS }}
+          FV_API_KEY_CASA_NEOS_BC: ${{ secrets.FV_API_KEY_CASA_NEOS_BC }}
+          IN_FROM: ${{ github.event.inputs.from }}
+          IN_TO: ${{ github.event.inputs.to }}
+          IN_FORCE: ${{ github.event.inputs.force }}
+        run: |
+          ARGS=""
+          if [ -n "$IN_FROM" ]; then ARGS="$ARGS --from $IN_FROM"; fi
+          if [ -n "$IN_TO" ]; then ARGS="$ARGS --to $IN_TO"; fi
+          if [ "$IN_FORCE" = "yes" ]; then ARGS="$ARGS --force"; fi
+          node night-data.cjs $ARGS
