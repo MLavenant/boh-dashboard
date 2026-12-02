@@ -253,6 +253,31 @@ async function main() {
 
   const stat = { toast: 0, fv: 0, skippedFinal: 0, failed: 0 };
 
+  /* One Toast error (500, timeout, DNS) must not stop a long backfill: retry the nights one by one. */
+  async function readNights(vk, part) {
+    try {
+      return await toast.fetchBsSales(vk, part, showDates);
+    } catch (e) {
+      log(`  chunk failed (${e.message}), retrying night by night`);
+      const nights = {};
+      for (const d of part) {
+        let ok = false;
+        for (let a = 1; a <= 3 && !ok; a++) {
+          try {
+            const one = await toast.fetchBsSales(vk, [d], showDates);
+            Object.assign(nights, one.nights);
+            ok = true;
+          } catch (e2) {
+            log(`  ${d} attempt ${a}: ${e2.message}`);
+            await toast.sleep(4000 * a);
+          }
+        }
+        if (!ok) { stat.failed++; log(`  ${d} skipped after 3 tries`); }
+      }
+      return { nights };
+    }
+  }
+
   for (const vk of venueKeys) {
     const label = BS_CONFIG[vk].label;
     /* Which nights still need Toast? */
@@ -269,10 +294,10 @@ async function main() {
     if (needToast.length) {
       try {
         /* Fetch in chunks so a long backfill saves as it goes. */
-        const CHUNK = 20;
+        const CHUNK = 10;
         for (let i = 0; i < needToast.length; i += CHUNK) {
           const part = needToast.slice(i, i + CHUNK);
-          const pack = await toast.fetchBsSales(vk, part, showDates);
+          const pack = await readNights(vk, part);
           for (const d of Object.keys(pack.nights)) {
             const night = pack.nights[d];
             const sold = (night.bsTablesSold || 0) > 0 || (night.totalRevenue || 0) > 0;

@@ -20,6 +20,10 @@ on:
         description: "Last night (YYYY-MM-DD). Leave empty for yesterday."
         required: false
         default: ""
+      venues:
+        description: "Comma list: casa_neos, mm_mila, casa_neos_lounge. Empty = all."
+        required: false
+        default: ""
       source:
         description: "What to read"
         required: false
@@ -41,7 +45,7 @@ on:
 jobs:
   night-data:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
@@ -63,10 +67,12 @@ jobs:
           IN_TO: ${{ github.event.inputs.to }}
           IN_FORCE: ${{ github.event.inputs.force }}
           IN_SOURCE: ${{ github.event.inputs.source }}
+          IN_VENUES: ${{ github.event.inputs.venues }}
         run: |
           ARGS=""
           if [ -n "$IN_FROM" ]; then ARGS="$ARGS --from $IN_FROM"; fi
           if [ -n "$IN_TO" ]; then ARGS="$ARGS --to $IN_TO"; fi
+          if [ -n "$IN_VENUES" ]; then ARGS="$ARGS --venues $IN_VENUES"; fi
           if [ "$IN_FORCE" = "yes" ]; then ARGS="$ARGS --force"; fi
           if [ "$IN_SOURCE" = "fourvenues" ]; then ARGS="$ARGS --no-toast"; fi
           if [ "$IN_SOURCE" = "toast" ]; then ARGS="$ARGS --no-fv"; fi
