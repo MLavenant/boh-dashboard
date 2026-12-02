@@ -27,7 +27,7 @@
 
 const https = require('https');
 const toast = require('./toast-bs-update.cjs');
-const { BS_CONFIG, getVipTierMap } = require('./bs-config.cjs');
+const { BS_CONFIG, getVipTierMap, isOperatingDay } = require('./bs-config.cjs');
 
 let fvClient = null;
 try { fvClient = require('./fv-api-client.cjs'); } catch (e) { /* FourVenues is optional */ }
@@ -283,7 +283,13 @@ async function main() {
     /* Which nights still need Toast? */
     const needToast = [];
     for (const d of dates) {
-      if (!wantToast || !toast.shouldFetchToastDay(vk, d, showDates)) continue;
+      if (!wantToast) continue;
+      if (!toast.shouldFetchToastDay(vk, d, showDates)) {
+        /* A night off the usual days still counts when FourVenues has bookings for it (e.g. a Basel Tuesday). */
+        const fvc = await fbRequest('GET', `/nightData/${nightKey(label, d)}/fv/count`);
+        if (!(Number(fvc.data) > 0)) continue;
+        showDates.add(label + '|' + d);
+      }
       if (!force) {
         const cur = await fbRequest('GET', `/nightData/${nightKey(label, d)}/toast/final`);
         if (cur.data === true) { stat.skippedFinal++; continue; }
@@ -312,6 +318,12 @@ async function main() {
               if (a.status >= 300 || a.status === 0 || b.status >= 300 || b.status === 0) { stat.failed++; log(`  write failed ${k}`); continue; }
             }
             stat.toast++;
+            /* Off-day show nights: also fill the calendar overlay (Toast actuals) when it has no total for the night yet. */
+            if (!dry && !isOperatingDay(vk, d) && Number(rec.summary.bsTotal) > 0) {
+              const ap = `/rdg/toastActuals/byVenueDate/${encodeURIComponent(label)}/${d}`;
+              const cur = await fbRequest('GET', ap);
+              if (cur.data == null) { await fbWrite('PUT', ap, Math.round(Number(rec.summary.bsTotal) * 100) / 100); log(`  ${label} ${d}: calendar actual saved ${Math.round(rec.summary.bsTotal)}`); }
+            }
           }
           log(`  ${label}: ${Math.min(i + CHUNK, needToast.length)}/${needToast.length} nights read`);
         }
