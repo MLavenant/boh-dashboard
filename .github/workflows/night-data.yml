@@ -20,6 +20,15 @@ on:
         description: "Last night (YYYY-MM-DD). Leave empty for yesterday."
         required: false
         default: ""
+      source:
+        description: "What to read"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - "all"
+          - "fourvenues"
+          - "toast"
       force:
         description: "Also re-read nights already marked final"
         required: false
@@ -53,9 +62,12 @@ jobs:
           IN_FROM: ${{ github.event.inputs.from }}
           IN_TO: ${{ github.event.inputs.to }}
           IN_FORCE: ${{ github.event.inputs.force }}
+          IN_SOURCE: ${{ github.event.inputs.source }}
         run: |
           ARGS=""
           if [ -n "$IN_FROM" ]; then ARGS="$ARGS --from $IN_FROM"; fi
           if [ -n "$IN_TO" ]; then ARGS="$ARGS --to $IN_TO"; fi
           if [ "$IN_FORCE" = "yes" ]; then ARGS="$ARGS --force"; fi
+          if [ "$IN_SOURCE" = "fourvenues" ]; then ARGS="$ARGS --no-toast"; fi
+          if [ "$IN_SOURCE" = "toast" ]; then ARGS="$ARGS --no-fv"; fi
           node night-data.cjs $ARGS

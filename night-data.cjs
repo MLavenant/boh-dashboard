@@ -17,6 +17,7 @@
  *   node night-data.cjs --from 2025-01-01 --to 2026-11-30
  *   node night-data.cjs --days 45 --venues casa_neos,mm_mila
  *   node night-data.cjs --no-fv                  Toast only
+ *   node night-data.cjs --no-toast               FourVenues only
  *   node night-data.cjs --force                  also re-read nights already marked final
  *   node night-data.cjs --dry                    print, do not write
  *
@@ -171,6 +172,8 @@ function compactBooking(b, tierOf) {
     perTable: round2(per),
     tiers: spaces.map(s => tierOf[s] || 'Other'),
     event: String(b.event_name || ''),
+    zone: String(b.zone_name || ''),
+    rate: String(b.rate_slug || ''),
     channel: String(b.source || ''),
     hasRef: !!b.referral_id,
     created,
@@ -187,10 +190,12 @@ function fvRecord(venueKey, date, bookings, today) {
   countable.forEach(b => {
     b.spaces.forEach((s, i) => {
       const tier = b.tiers[i] || 'Other';
-      if (!byTier[tier]) byTier[tier] = { tables: 0, price: 0, min: mins[tier] || 0, below: 0 };
+      if (!byTier[tier]) byTier[tier] = { tables: 0, price: 0, min: mins[tier] || 0, below: 0, comp: 0 };
       byTier[tier].tables += 1;
       byTier[tier].price += b.perTable;
-      if (mins[tier] && b.perTable < mins[tier]) byTier[tier].below += 1;
+      /* A table with no price is a comp or a hold. It is not counted as sold below the minimum. */
+      if (!(b.perTable > 0)) byTier[tier].comp += 1;
+      else if (mins[tier] && b.perTable < mins[tier]) byTier[tier].below += 1;
     });
   });
   Object.keys(byTier).forEach(t => { byTier[t].price = round2(byTier[t].price); });
@@ -232,6 +237,7 @@ async function main() {
   const force = flag('force');
   const dry = flag('dry');
   const wantFv = !flag('no-fv');
+  const wantToast = !flag('no-toast');
   const reqVenues = String(arg('venues', process.env.NIGHTDATA_VENUES || '')).split(',').map(s => s.trim()).filter(k => BS_CONFIG[k]);
   const venueKeys = reqVenues.length ? reqVenues : ['casa_neos', 'mm_mila', 'casa_neos_lounge'];
   const dates = dayList(from, to).filter(d => d < today);
@@ -252,7 +258,7 @@ async function main() {
     /* Which nights still need Toast? */
     const needToast = [];
     for (const d of dates) {
-      if (!toast.shouldFetchToastDay(vk, d, showDates)) continue;
+      if (!wantToast || !toast.shouldFetchToastDay(vk, d, showDates)) continue;
       if (!force) {
         const cur = await fbRequest('GET', `/nightData/${nightKey(label, d)}/toast/final`);
         if (cur.data === true) { stat.skippedFinal++; continue; }
