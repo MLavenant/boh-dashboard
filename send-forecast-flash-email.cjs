@@ -45,9 +45,8 @@ const FCAST_TO = [
   /* TEST: only Matthias until Forecast flash capture is verified end-to-end */
   'matthias@rivieradininggroup.com'
 ];
-const FCAST_CC = [
-  'gabrielle@rivieradininggroup.com'
-];
+/* No CC (Gabrielle was removed). */
+const FCAST_CC = [];
 
 /* UPDATE #2: a second flash on weekday afternoons (default 7 PM ET), same pack and same subject,
    with "UPDATE #2" in front. The 9:00 / 9:30 flash above is unchanged.
@@ -68,6 +67,10 @@ function loadUpdate2Recipients() {
     .filter(s => { const k = s.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 const UPDATE2_TO = MODE === 'update2' ? loadUpdate2Recipients() : [];
+/* The same list gets the morning flash. Both go live on LIVE_FROM (Miami date); before that the morning flash
+   keeps its old Matthias-only copy and the 7 PM update does not send. */
+const LIVE_FROM = String(process.env.FORECAST_LIVE_FROM || '2026-12-03').trim();
+const FLASH_LIST = MODE === 'update2' ? UPDATE2_TO : loadUpdate2Recipients();
 
 function log(msg) {
   console.log(`[forecast-email ${new Date().toISOString()}] ${msg}`);
@@ -141,9 +144,9 @@ function fbGet(fbPath) {
 }
 
 /** Keep cid: references (Send-all emails style). Append test footer if needed. */
-function htmlForOutlookCid(html) {
+function htmlForOutlookCid(html, live) {
   let out = String(html || '');
-  if (!/TEST send/i.test(out)) {
+  if (!live && !/TEST send/i.test(out)) {
     out = out.replace(
       /<\/div>\s*$/,
       '<p style="margin-top:8px;font-size:11px;color:#8e8e93">Sent automatically after FourVenues Forecast BS Actual refreshed for today. <b>TEST send — Matthias only.</b></p></div>'
@@ -312,7 +315,7 @@ async function sendFlashEmail(pack, o) {
   }
 
   let htmlBody = baseHtml;
-  if (!/TEST send/i.test(htmlBody)) {
+  if (!o.live && !/TEST send/i.test(htmlBody)) {
     htmlBody = htmlBody.replace(
       /<\/div>\s*$/,
       '<p style="margin-top:8px;font-size:11px;color:#8e8e93">Sent automatically after FourVenues Forecast BS Actual refreshed for today. <b>TEST send — Matthias only.</b></p></div>'
@@ -402,6 +405,7 @@ async function runUpdate2() {
   log(`UPDATE #2 · ET ${et.weekday} ${day} ${hhmm} · via=${VIA}${UPDATE2_TEST ? ' · TEST (Matthias only)' : ''}`);
 
   if (VIA !== 'outlook') { log('UPDATE #2 needs FORECAST_EMAIL_VIA=outlook — skip'); return 0; }
+  if (!UPDATE2_TEST && !force && day < LIVE_FROM) { log(`Goes live ${LIVE_FROM} — no send today`); return 0; }
   if (!UPDATE2_TEST && !UPDATE2_TO.length) {
     const why = 'No UPDATE #2 recipients: update2-recipients.txt is missing or empty on this PC';
     console.error(why);
@@ -466,15 +470,12 @@ async function runUpdate2() {
   try {
     const to = UPDATE2_TEST ? [ALERT_TO] : UPDATE2_TO;
     const pack = await captureAllVenues(to, [], 'pm');
-    const base = pack.subject || `DJ Booking Performance Flash : Week ${pack.weekNum}`;
+    const base = pack.subject || 'LATE NIGHT BASEL TRACKER FLASH';
     const subject = `${UPDATE2_TEST ? 'TEST - ' : ''}${base}`;
-    const asOf = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-    const banner = `<p style="margin:0 0 12px;padding:8px 12px;background:#fef3c7;border-left:4px solid #d97706;border-radius:4px;font-size:14px;font-weight:700;color:#92400e">Update &middot; refreshed as of ${asOf} ET</p>`
-      + (UPDATE2_TEST ? '<p style="color:#b91c1c;font-weight:700">TEST copy: sent to Matthias only.</p>' : '');
-    let html = String(pack.htmlBody || '');
+    /* Exactly the email the app builds under Forecast, with nothing added. */
+    const html = String(pack.htmlBody || '');
     if (!html.includes('<p>Hi team,</p>')) throw new Error('Unexpected flash body (no greeting) — refusing to send');
-    html = html.replace('<p>Hi team,</p>', banner + '<p>Hi team,</p>');
-    await sendFlashEmail(pack, { to, cc: [], subject, html });
+    await sendFlashEmail(pack, { to, cc: [], subject, html, live: !UPDATE2_TEST });
     if (!UPDATE2_TEST) {
       await fbPut(statusPath, { ...statusBase, ok: true, sent: true, subject, recipients: to.length, message: `Sent: ${subject}` });
     }
@@ -617,8 +618,14 @@ async function runUpdate2() {
   }
 
   try {
-    const pack = await captureAllVenues();
-    const subject = await sendFlashEmail(pack);
+    const live = day >= LIVE_FROM && FLASH_LIST.length > 0;
+    if (day >= LIVE_FROM && !FLASH_LIST.length) throw new Error('No flash recipients: update2-recipients.txt is missing or empty on this PC');
+    const pack = await captureAllVenues(live ? FLASH_LIST : undefined, live ? [] : undefined);
+    /* Live: the same email as Forecast > Send all emails, to the full list, nothing added.
+       Before LIVE_FROM: the old Matthias-only copy. */
+    const subject = live
+      ? await sendFlashEmail(pack, { to: FLASH_LIST, cc: [], html: String(pack.htmlBody || ''), live: true })
+      : await sendFlashEmail(pack);
     await fbPut('/rdg/scrapeStatus/forecastEmail', {
       ...statusBase,
       ok: true,
