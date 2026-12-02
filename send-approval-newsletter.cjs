@@ -25,7 +25,9 @@ const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
 
 const FB_DB = 'rdg-dj-dashboard-default-rtdb.firebaseio.com';
-const STATUS_PATH = '/rdg/scrapeStatus/approvalNewsletter';
+/* AUDIENCE=owner (Takuma, default) or super (the Super Owner version: only the nights above $30K / 5% of an over-budget month). */
+const AUDIENCE = String(process.env.APPROVAL_NEWSLETTER_AUDIENCE || 'owner').trim().toLowerCase() === 'super' ? 'super' : 'owner';
+const STATUS_PATH = AUDIENCE === 'super' ? '/rdg/scrapeStatus/approvalNewsletterSuper' : '/rdg/scrapeStatus/approvalNewsletter';
 const DASH_URL = (process.env.FORECAST_DASHBOARD_URL || 'https://mlavenant.github.io/rdg-dj/').replace(/\/?$/, '/');
 const ALERT_TO = (process.env.ALERT_TO || 'matthias@rivieradininggroup.com').trim();
 const TO = String(process.env.APPROVAL_NEWSLETTER_TO || 'takuma@rivieradininggroup.com').split(/[;,]/).map(s => s.trim()).filter(Boolean);
@@ -124,6 +126,7 @@ async function readSummary() {
       && typeof SCHED !== 'undefined' && SCHED.length > 50, { timeout: 150000 });
     await page.waitForTimeout(2500);
     const s = await page.evaluate(() => window.faPendingSummary());
+    s.list = await page.evaluate(() => (typeof window.faPendingList === 'function' ? window.faPendingList() : []));
     const version = await page.evaluate(() => window.RDG_APP_VERSION || '');
     log(`Dashboard v${version}: ${s.total} pending (${s.owner} Owner, ${s.superOwner} Super Owner)`);
     return s;
@@ -139,24 +142,33 @@ function link(params) {
 
 function buildEmail(s, et) {
   const SHORT = { 'Casa Neos Beach Club': 'Beach Club', 'Casa Neos Lounge': 'CN Lounge', 'MILA Lounge': 'MILA', 'HONO Lounge': 'HONO' };
+  const isSuper = AUDIENCE === 'super';
+  const key = isSuper ? 'superOwner' : 'owner';
+  const mine = s[key] || 0;
+  const otherN = isSuper ? s.owner : s.superOwner;
+  const otherName = isSuper ? 'Owner' : `Super Owner (${SUPER_NAME})`;
   const wk = isoWeek(et);
-  const subject = `Live Entertainment App : Approval as of Week ${wk.week}`;
+  const subject = `Live Entertainment App : Approval as of Week ${wk.week}${isSuper ? ' : Super Owner' : ''}`;
   const label = new Date(`${et}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  const months = s.months.filter(m => m.owner > 0);
+  const months = s.months.filter(m => (m[key] || 0) > 0);
   const font = 'font-family:Segoe UI,Arial,sans-serif;color:#1c1c1e;font-size:14px;line-height:1.5';
+  const money = n => (n == null || !isFinite(n)) ? '&ndash;' : '$' + Math.round(n).toLocaleString('en-US');
+  const day = ds => new Date(`${ds}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   let h = `<div style="${font}">`;
-  h += `<p style="margin:0 0 4px;font-size:12px;color:#8e8e93;text-transform:uppercase;letter-spacing:.06em">Live Entertainment App &middot; Finance Approval</p>`;
+  h += `<p style="margin:0 0 4px;font-size:12px;color:#8e8e93;text-transform:uppercase;letter-spacing:.06em">Live Entertainment App &middot; Finance Approval${isSuper ? ' &middot; Super Owner' : ''}</p>`;
   h += `<p style="margin:0 0 14px;font-size:18px;font-weight:800">Approval as of Week ${wk.week} <span style="font-weight:600;color:#8e8e93;font-size:13px">&middot; ${esc(label)}</span></p>`;
-  h += '<p>Hi Takuma,</p>';
+  h += `<p>Hi ${isSuper ? SUPER_NAME : 'Takuma'},</p>`;
 
+  const summaryLink = link({ view: 'finance' });
   if (s.owner === 0 && s.superOwner === 0) {
     h += `<p style="padding:14px 16px;background:#ecfdf5;border-left:4px solid #059669;border-radius:4px;font-weight:700;color:#065f46">Everything is clear. All performances are approved.</p>`;
-  } else if (s.owner === 0) {
+  } else if (mine === 0) {
     h += `<p style="padding:14px 16px;background:#ecfdf5;border-left:4px solid #059669;border-radius:4px;font-weight:700;color:#065f46">Nothing is waiting for you. All of your performances are approved.</p>`;
-    h += `<p>${s.superOwner} performance${s.superOwner === 1 ? ' is' : 's are'} with the Super Owner (${SUPER_NAME}) because the fee is above $30K or above 5% of an over-budget month.</p>`;
+    h += `<p>${otherN} performance${otherN === 1 ? ' is' : 's are'} with the ${otherName}${isSuper ? '' : ' because the fee is above $30K or above 5% of an over-budget month'}.</p>`;
+    h += `<p style="margin:16px 0"><a href="${esc(summaryLink)}" style="display:inline-block;padding:11px 22px;background:#0b2e40;color:#ffffff;font-weight:800;border-radius:8px;text-decoration:none">Open Summary</a></p>`;
   } else {
     const monthsWord = months.length === 1 ? 'month' : 'months';
-    h += `<p><b style="font-size:16px">${s.owner} performance${s.owner === 1 ? '' : 's'}</b> waiting for your approval across <b>${months.length} ${monthsWord}</b>. Click any number to go straight to that location and month in Finance Approval.</p>`;
+    h += `<p><b style="font-size:16px">${mine} performance${mine === 1 ? '' : 's'}</b> waiting for your approval across <b>${months.length} ${monthsWord}</b>. Click any number to go straight to that location and month in Finance Approval.</p>`;
     const th = 'padding:8px 10px;text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;border-bottom:2px solid #e5e7eb;background:#f9fafb';
     const td = 'padding:9px 10px;text-align:center;border-bottom:1px solid #eef0f2;font-size:14px';
     h += '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:10px 0 6px;border:1px solid #e5e7eb;border-radius:8px">';
@@ -164,29 +176,47 @@ function buildEmail(s, et) {
     s.venues.forEach(v => { h += `<th style="${th}">${esc(SHORT[v] || v)}</th>`; });
     h += `<th style="${th}">Total</th></tr>`;
     months.forEach(m => {
-      const top = s.venues.map(v => ({ v, n: (m.venues[v] || {}).owner || 0 })).sort((a, b) => b.n - a.n)[0].v;
+      const top = s.venues.map(v => ({ v, n: (m.venues[v] || {})[key] || 0 })).sort((a, b) => b.n - a.n)[0].v;
       const monthLink = link({ view: 'finance', venue: top, year: s.year, month: m.index });
       h += `<tr><td style="${td};text-align:left;font-weight:700"><a href="${esc(monthLink)}" style="color:#0f172a;text-decoration:none">${esc(m.name)} ${s.year}</a></td>`;
       s.venues.forEach(v => {
-        const n = (m.venues[v] || {}).owner || 0;
+        const n = (m.venues[v] || {})[key] || 0;
         if (!n) { h += `<td style="${td};color:#c7cbd1">&ndash;</td>`; return; }
         const href = link({ view: 'finance', venue: v, year: s.year, month: m.index });
         h += `<td style="${td}"><a href="${esc(href)}" style="display:inline-block;min-width:28px;padding:3px 9px;border-radius:12px;background:#fef3c7;color:#92400e;font-weight:800;text-decoration:none">${n}</a></td>`;
       });
-      h += `<td style="${td};font-weight:800"><a href="${esc(monthLink)}" style="color:#0f172a;text-decoration:none">${m.owner}</a></td></tr>`;
+      h += `<td style="${td};font-weight:800"><a href="${esc(monthLink)}" style="color:#0f172a;text-decoration:none">${m[key]}</a></td></tr>`;
     });
-    const tot = (v) => months.reduce((a, m) => a + ((m.venues[v] || {}).owner || 0), 0);
+    const tot = (v) => months.reduce((a, m) => a + ((m.venues[v] || {})[key] || 0), 0);
     h += `<tr><td style="${td};text-align:left;font-weight:800;background:#f9fafb;border-bottom:0">Total</td>`;
     s.venues.forEach(v => { h += `<td style="${td};font-weight:800;background:#f9fafb;border-bottom:0">${tot(v) || '&ndash;'}</td>`; });
-    h += `<td style="${td};font-weight:900;background:#f9fafb;border-bottom:0">${s.owner}</td></tr></table>`;
+    h += `<td style="${td};font-weight:900;background:#f9fafb;border-bottom:0">${mine}</td></tr></table>`;
 
-    const first = months[0];
-    const firstVenue = s.venues.map(v => ({ v, n: (first.venues[v] || {}).owner || 0 })).sort((a, b) => b.n - a.n)[0].v;
-    const go = link({ view: 'finance', venue: firstVenue, year: s.year, month: first.index });
-    h += `<p style="margin:16px 0"><a href="${esc(go)}" style="display:inline-block;padding:11px 22px;background:#047857;color:#ffffff;font-weight:800;border-radius:8px;text-decoration:none">Open Finance Approval</a></p>`;
-    h += `<p style="font-size:13px;color:#4b5563">On that page you can approve one by one, or use <b>Approve all</b> to approve every performance waiting for you in one click.</p>`;
-    if (s.superOwner > 0) {
-      h += `<p style="font-size:12px;color:#6b7280">Not in the table: ${s.superOwner} performance${s.superOwner === 1 ? '' : 's'} with the Super Owner (${SUPER_NAME}), above $30K or above 5% of an over-budget month.</p>`;
+    /* The nights themselves: fee against the return they are expected to bring. */
+    const list = (s.list || []).filter(x => x.lane === (isSuper ? 'super' : 'owner'));
+    if (list.length && list.length <= 40) {
+      const lth = 'padding:6px 9px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;border-bottom:2px solid #e5e7eb;background:#f9fafb';
+      const ltd = 'padding:7px 9px;border-bottom:1px solid #eef0f2;font-size:13px;vertical-align:top';
+      h += `<p style="margin:16px 0 6px;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#48484a">Performances waiting</p>`;
+      h += '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e5e7eb">';
+      h += `<tr><th style="${lth}">Date</th><th style="${lth}">Location</th><th style="${lth}">Performance</th><th style="${lth};text-align:right">Fee</th><th style="${lth};text-align:right">Expected return<br><span style="text-transform:none;font-weight:600">BS Target</span></th><th style="${lth};text-align:right">ROI target</th><th style="${lth}">Why</th></tr>`;
+      list.forEach(x => {
+        const rowLink = link({ view: 'finance', venue: x.venue, year: s.year, month: x.mi });
+        h += `<tr><td style="${ltd};white-space:nowrap"><a href="${esc(rowLink)}" style="color:#0f172a;text-decoration:none">${esc(day(x.d))}</a></td>`
+          + `<td style="${ltd};white-space:nowrap">${esc(SHORT[x.venue] || x.venue)}</td>`
+          + `<td style="${ltd};font-weight:700">${esc(x.dj)}</td>`
+          + `<td style="${ltd};text-align:right;white-space:nowrap">${money(x.fee)}</td>`
+          + `<td style="${ltd};text-align:right;white-space:nowrap;font-weight:700">${money(x.bsT)}</td>`
+          + `<td style="${ltd};text-align:right;white-space:nowrap">${x.roiT ? (Math.round(x.roiT * 10) / 10) + 'x' : '&ndash;'}</td>`
+          + `<td style="${ltd};white-space:nowrap;color:#92400e">${esc(x.why)}</td></tr>`;
+      });
+      h += '</table>';
+    }
+
+    h += `<p style="margin:16px 0"><a href="${esc(summaryLink)}" style="display:inline-block;padding:11px 22px;background:#047857;color:#ffffff;font-weight:800;border-radius:8px;text-decoration:none">Open Finance Approval</a></p>`;
+    h += `<p style="font-size:13px;color:#4b5563">It opens on the Summary (Scheduled, Budget and Pending approval for each location). Click a location to see each performance with its fee, the BS Target it should return, and the previous performance, then approve one by one${isSuper ? '' : ', or use <b>Approve all</b> to approve every performance waiting for you in one click'}.</p>`;
+    if (otherN > 0) {
+      h += `<p style="font-size:12px;color:#6b7280">Not in the table: ${otherN} performance${otherN === 1 ? '' : 's'} with the ${otherName}${isSuper ? '' : ', above $30K or above 5% of an over-budget month'}.</p>`;
     }
   }
   h += `<p style="margin-top:22px;font-size:11px;color:#8e8e93">Sent automatically every Monday morning by the Live Entertainment App. Fees under $5,000 are approved on their own and are not counted.</p>`;
