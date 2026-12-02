@@ -125,8 +125,8 @@ async function readSummary() {
       && window._financeSnapReady && window._fbSchedLiveReady
       && typeof SCHED !== 'undefined' && SCHED.length > 50, { timeout: 150000 });
     await page.waitForTimeout(2500);
-    const s = await page.evaluate(() => window.faPendingSummary());
-    s.list = await page.evaluate(() => (typeof window.faPendingList === 'function' ? window.faPendingList() : []));
+    const s = await page.evaluate(() => window.faPendingSummary(undefined, true));
+    s.list = await page.evaluate(() => (typeof window.faPendingList === 'function' ? window.faPendingList(undefined, true) : []));
     const version = await page.evaluate(() => window.RDG_APP_VERSION || '');
     log(`Dashboard v${version}: ${s.total} pending (${s.owner} Owner, ${s.superOwner} Super Owner)`);
     return s;
@@ -218,6 +218,9 @@ function buildEmail(s, et) {
     if (otherN > 0) {
       h += `<p style="font-size:12px;color:#6b7280">Not in the table: ${otherN} performance${otherN === 1 ? '' : 's'} with the ${otherName}${isSuper ? '' : ', above $30K or above 5% of an over-budget month'}.</p>`;
     }
+  }
+  if (isSuper && s.tbdHeld > 0) {
+    h += `<p style="font-size:12px;color:#6b7280">Not counted: ${s.tbdHeld} performance${s.tbdHeld === 1 ? '' : 's'} with the DJ still TBD. ${s.tbdHeld === 1 ? 'It stays' : 'They stay'} pending in the app and will show up here as soon as a DJ is named.</p>`;
   }
   h += `<p style="margin-top:22px;font-size:11px;color:#8e8e93">Sent automatically every Monday morning by the Live Entertainment App. Fees under $5,000 are approved on their own and are not counted.</p>`;
   h += '</div>';
