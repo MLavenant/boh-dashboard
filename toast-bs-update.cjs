@@ -618,7 +618,8 @@ async function main() {
      Never clobber a positive prior with 0 from a partial/skipped day. */
   const byVenueDate = Object.assign({}, prevByVenue);
   const FREEZE_DAYS = Math.max(1, Number(process.env.TOAST_FREEZE_DAYS || 3) || 3);
-  const freezeBefore = shift(miamiToday(), -FREEZE_DAYS);
+  /* TOAST_UNFREEZE=1: one-off re-read of posted nights (e.g. after a table-set change). */
+  const freezeBefore = process.env.TOAST_UNFREEZE === '1' ? '0000-01-01' : shift(miamiToday(), -FREEZE_DAYS);
   for (const vk of venueKeys) {
     const label = BS_CONFIG[vk].label;
     const merged = Object.assign({}, prevByVenue[label] || {});
