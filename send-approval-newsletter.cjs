@@ -23,6 +23,7 @@ const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
+const { ensureDataFresh } = require('./data-fresh.cjs');
 
 const FB_DB = 'rdg-dj-dashboard-default-rtdb.firebaseio.com';
 /* AUDIENCE=owner (Takuma, default) or super (the Super Owner version: only the nights above $30K / 5% of an over-budget month). */
@@ -251,6 +252,11 @@ async function sendAlert(reason) {
   }
 
   try {
+    /* Only send when FourVenues AND Toast were both pulled in the last 45 minutes (the pull is started here if older). */
+    if (!DRY) {
+      const gate = await ensureDataFresh({ maxAgeMin: 45, waitMin: 12 });
+      if (!gate.ok) throw new Error(`Not sent: ${gate.reason}`);
+    }
     const summary = await readSummary();
     const mail = buildEmail(summary, et);
     if (DRY) {

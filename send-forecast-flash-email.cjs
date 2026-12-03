@@ -34,6 +34,7 @@ const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
+const { ensureDataFresh } = require('./data-fresh.cjs');
 
 const FB_DB = 'rdg-dj-dashboard-default-rtdb.firebaseio.com';
 const DASH_URL = process.env.FORECAST_DASHBOARD_URL || 'https://mlavenant.github.io/rdg-dj/';
@@ -434,19 +435,15 @@ async function runUpdate2() {
     atLocal: new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
   };
 
-  let fv = null;
-  try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); } catch (e) { log(`FourVenues status read failed: ${e.message}`); }
-  let fvOk = !!(fv && fv.ok === true && fv.miamiDay === day);
-  if (!fvOk && !UPDATE2_TEST && !force) {
-    const deadline = Date.now() + 12 * 60 * 1000;
-    log('Waiting up to 12 minutes for the FourVenues pull…');
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 30000));
-      try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); } catch (_) {}
-      if (fv && fv.ok === true && fv.miamiDay === day) { fvOk = true; break; }
-    }
+  /* Gate: only send when FourVenues AND Toast were both pulled in the last 45 minutes (pull started here if older). */
+  let fvOk = false;
+  let gateReason = '';
+  if (!UPDATE2_TEST) {
+    const gate = await ensureDataFresh({ maxAgeMin: 45, waitMin: 12 });
+    fvOk = gate.ok;
+    gateReason = gate.reason;
   }
-  log(`FourVenues ok=${fvOk || UPDATE2_TEST || force}`);
+  log(`Data fresh (FourVenues + Toast) ok=${fvOk || UPDATE2_TEST}${gateReason ? ' - ' + gateReason : ''}`);
 
   async function failed(reason) {
     console.error(reason);
@@ -461,10 +458,8 @@ async function runUpdate2() {
     return 0;
   }
 
-  if (!fvOk && !UPDATE2_TEST && !force) {
-    return await failed(!fv
-      ? 'FourVenues status missing'
-      : (fv.ok === false ? `FourVenues failed: ${fv.error || fv.message || 'ok=false'}` : `FourVenues not refreshed for today (status day ${fv.miamiDay || 'n/a'})`));
+  if (!fvOk && !UPDATE2_TEST) {
+    return await failed(gateReason || 'FourVenues / Toast not refreshed');
   }
 
   try {
@@ -537,13 +532,18 @@ async function runUpdate2() {
     }
   }
 
+  /* Gate: the flash only goes out when FourVenues AND Toast were both pulled in the last 45 minutes.
+     If they are older, the cloud pull is started here and awaited (max 12 min). */
   let fv = null;
-  try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); }
-  catch (e) {
-    log(`FourVenues status read failed: ${e.message}`);
+  let gateReason = '';
+  let fvOk = false;
+  {
+    const gate = await ensureDataFresh({ maxAgeMin: 45, waitMin: 12 });
+    fv = gate.fv;
+    fvOk = gate.ok;
+    gateReason = gate.reason;
+    log(`Data fresh (FourVenues + Toast) ok=${fvOk}${gateReason ? ' - ' + gateReason : ''}`);
   }
-  const fvOk = !!(fv && fv.ok === true && fv.miamiDay === day);
-  log(`FourVenues ok=${fvOk} miamiDay=${fv && fv.miamiDay} at=${fv && fv.at}`);
 
   const statusBase = {
     schedule: 'Mon–Fri 9:00 ET · retry 9:30 · only if FourVenues Forecast BS Actual OK · max 1/day',
@@ -557,33 +557,10 @@ async function runUpdate2() {
     attempt
   };
 
-  /* The only automatic pull is 9:30 ET. The 9:00 pass waits for that retry.
-     The 9:30 pass waits for the pull that just started, then sends. */
-  if (!fvOk && VIA === 'outlook' && isFinal) {
-    const deadline = Date.now() + 12 * 60 * 1000;
-    log('Waiting up to 12 minutes for the 9:30 FourVenues pull…');
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 30000));
-      try { fv = await fbGet('/rdg/scrapeStatus/fourvenues'); } catch (_) {}
-      if (fv && fv.ok === true && fv.miamiDay === day) {
-        log(`FourVenues became OK at ${fv.at}`);
-        break;
-      }
-    }
-  }
-  let fvOkNow = !!(fv && fv.ok === true && fv.miamiDay === day);
-  if (!fvOkNow && String(process.env.FORECAST_EMAIL_FORCE || '').trim() === '1') {
-    log('FORECAST_EMAIL_FORCE=1 — skipping FourVenues gate for test send');
-    fvOkNow = true;
-  }
-  log(`FourVenues after wait ok=${fvOkNow}`);
+  const fvOkNow = fvOk;
 
   if (!fvOkNow) {
-    const reason = !fv
-      ? 'FourVenues status missing'
-      : (fv.ok === false
-        ? (`FourVenues failed: ${fv.error || fv.message || 'ok=false'}`)
-        : (`FourVenues not refreshed for today (status day ${fv.miamiDay || 'n/a'})`));
+    const reason = gateReason || 'FourVenues / Toast not refreshed';
     if (!isFinal) {
       await fbPut('/rdg/scrapeStatus/forecastEmail', {
         ...statusBase,

@@ -25,31 +25,9 @@ $EmailBat = Join-Path $Root 'send-forecast-flash-email-local.bat'
 # Goes live Thu 2026-12-03: nothing is dispatched or sent before then.
 if (-not $env:FORECAST_UPDATE2_TEST -and -not $env:FORECAST_EMAIL_FORCE -and (Get-Date).ToString('yyyy-MM-dd') -lt '2026-12-03') { Write-Host 'Goes live 2026-12-03 - skipping today.'; exit 0 }
 
-if (-not $SkipDispatch) {
-  $start = (Get-Date).ToUniversalTime().AddSeconds(-20)
-  Write-Host '=== UPDATE #2 : cloud refresh (FourVenues + Toast, fv=now) ==='
-  try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Dispatch -Job both -Fv now
-  } catch {
-    Write-Host "Dispatch warn: $($_.Exception.Message)" -ForegroundColor Yellow
-  }
-  Start-Sleep -Seconds 20
-  $deadline = (Get-Date).AddMinutes($WaitMinutes)
-  while ((Get-Date) -lt $deadline) {
-    try {
-      $runs = gh run list --repo $Repo --workflow $Workflow --event workflow_dispatch --limit 6 --json databaseId,status,conclusion,createdAt | ConvertFrom-Json
-      $mine = $runs | Where-Object { [DateTimeOffset]::Parse($_.createdAt).UtcDateTime -ge $start } |
-        Sort-Object { [DateTimeOffset]::Parse($_.createdAt).UtcDateTime } | Select-Object -Last 1
-      if ($mine -and $mine.status -eq 'completed') {
-        Write-Host "Cloud refresh finished: run $($mine.databaseId) -> $($mine.conclusion)"
-        break
-      }
-    } catch {
-      Write-Host "Run check warn: $($_.Exception.Message)" -ForegroundColor Yellow
-    }
-    Start-Sleep -Seconds 20
-  }
-}
+# FourVenues + Toast freshness is enforced inside send-forecast-flash-email.cjs (data-fresh.cjs): it sends only if both were pulled
+# in the last 45 minutes, otherwise it starts the cloud pull and waits, and on failure sends an alert instead of the email.
+# The 4:50 PM task (RDG-Basel-Refresh-1650) pulls both just before this runs.
 
 $env:FORECAST_EMAIL_MODE = 'update2'
 $env:FORECAST_EMAIL_VIA = 'outlook'
