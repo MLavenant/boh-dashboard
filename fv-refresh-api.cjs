@@ -18,7 +18,7 @@
 'use strict';
 
 const https = require('https');
-const { getForecastActuals, getBaselTracker, venuesWithKeys } = require('./fv-api-client.cjs');
+const { getForecastActuals, getBaselTracker, getFvTickets, venuesWithKeys } = require('./fv-api-client.cjs');
 
 const FB_DB = 'rdg-dj-dashboard-default-rtdb.firebaseio.com';
 
@@ -336,6 +336,24 @@ async function claimPull(why) {
     log(`Firebase baselTracker HTTP ${baselCode} · ${basel.dates[0]}–${basel.dates[basel.dates.length - 1]} · $${Math.round(basel.totalRevenue).toLocaleString()} · ${basel.referrers.length} referrers`);
   } catch (e) {
     log(`Basel tracker non-fatal: ${e.code || e.message}`);
+  }
+
+  /* Ticket sales per night straight from FourVenues (feeds the Ticket Sales columns and the ROI total in the emails).
+     Merged over what is already saved so older nights are kept. */
+  try {
+    const back = Math.max(3, Number(process.env.FV_TICKETS_BACK || 40) || 40);
+    const now = new Date();
+    const s = new Date(now); s.setDate(s.getDate() - back);
+    const e = new Date(now); e.setDate(e.getDate() + 14);
+    const iso = d => d.toISOString().slice(0, 10);
+    const t = await getFvTickets({ start: iso(s), end: iso(e) });
+    const prev = (await fbGetRetry('/rdg/fvTickets')) || {};
+    const merged = Object.assign({}, prev.byVenueDate || {});
+    Object.keys(t.byVenueDate).forEach(v => { merged[v] = Object.assign({}, merged[v] || {}, t.byVenueDate[v]); });
+    const tc = await fbPutRetry('/rdg/fvTickets', { updatedAt: new Date().toISOString(), byVenueDate: merged, errors: t.errors || [] });
+    log(`Firebase fvTickets HTTP ${tc} - ${Object.values(t.byVenueDate).reduce((n, m) => n + Object.keys(m).length, 0)} nights${(t.errors || []).length ? ' - errors: ' + t.errors.join(' | ') : ''}`);
+  } catch (err) {
+    log(`FV tickets non-fatal: ${err.code || err.message}`);
   }
 
   const statusCode = await fbPutRetry('/rdg/scrapeStatus/fourvenues', {

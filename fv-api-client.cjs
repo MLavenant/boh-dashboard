@@ -461,7 +461,69 @@ async function getBaselTracker() {
   };
 }
 
+/** Ticket statuses that are not a sale (cancelled, refunded, never paid). */
+const TICKET_DEAD = new Set(['cancelled', 'canceled', 'refunded', 'expired', 'rejected', 'pending', 'failed', 'deleted']);
+
+/** All tickets of one FourVenues event, de-duplicated; follows pages when the API paginates. */
+async function listEventTickets(apiKey, eventId) {
+  const seen = new Map();
+  for (let page = 1; page <= 30; page++) {
+    const qs = page === 1 ? '' : `&page=${page}`;
+    let data;
+    try { data = await apiGet(apiKey, `/tickets/?event_id=${encodeURIComponent(eventId)}${qs}`); }
+    catch (e) { if (page === 1) throw e; break; }
+    const rows = (data && data.data) || [];
+    let added = 0;
+    for (const t of rows) {
+      const id = t._id || t.id || t.code;
+      if (id && !seen.has(id)) { seen.set(id, t); added++; }
+    }
+    if (!rows.length || !added) break;
+  }
+  return [...seen.values()];
+}
+
+/**
+ * Ticket sales per venue night, straight from FourVenues (what was sold online and at the box office), net of refunds.
+ * Returns { venueName: { 'YYYY-MM-DD': { sales, count, events } } } for events in [start, end].
+ */
+async function getFvTickets({ start, end } = {}) {
+  const out = {};
+  const errors = [];
+  for (const venue of venuesWithKeys()) {
+    const apiKey = getApiKey(venue);
+    const byDate = {};
+    try {
+      const ev = await listEvents(venue, { start, end });
+      for (const e of ev.events || []) {
+        const id = e._id || e.id;
+        if (!id || e.date == null) continue;
+        const date = new Date(Number(e.date) * 1000).toISOString().slice(0, 10);
+        let sales = 0, count = 0;
+        try {
+          for (const t of await listEventTickets(apiKey, id)) {
+            if (TICKET_DEAD.has(String(t.status || '').toLowerCase())) continue;
+            const gross = Number(t.raised != null ? t.raised : t.price) || 0;
+            const net = gross - (Number(t.refunded) || 0);
+            if (net <= 0) continue;
+            sales += net;
+            count += Number(t.for) || 1;
+          }
+        } catch (err) { errors.push(`${venue.name} ${date}: ${err.message}`); continue; }
+        const cell = byDate[date] || (byDate[date] = { sales: 0, count: 0, events: 0 });
+        cell.sales = Math.round((cell.sales + sales) * 100) / 100;
+        cell.count += count;
+        cell.events += 1;
+      }
+    } catch (err) { errors.push(`${venue.name}: ${err.message}`); }
+    out[venue.name] = byDate;
+  }
+  return { byVenueDate: out, errors };
+}
+
 module.exports = {
+  listEventTickets,
+  getFvTickets,
   BASE,
   VENUES,
   getApiKey,
