@@ -315,6 +315,23 @@ async function fetchBsSales(venueKey, dates, showDates) {
     let total = 0;
     const byTable = {};
 
+    /* Ticket sales for the whole business night (FourVenues / door tickets rung in Toast): every item whose name
+       contains "ticket", all checks of the night, no table or time-window filter. 0 when none were sold. */
+    let ticketSales = 0;
+    let ticketCount = 0;
+    for (const order of orders) {
+      for (const check of (order.checks || [])) {
+        if (check.voided) continue;
+        for (const sel of (check.selections || [])) {
+          if (sel.voided) continue;
+          if (!/ticket/i.test(String(sel.displayName || ""))) continue;
+          ticketSales += sel.price || 0;
+          ticketCount += (sel.quantity == null ? 1 : sel.quantity);
+        }
+      }
+    }
+    ticketSales = Math.round(ticketSales * 100) / 100;
+
     for (const order of orders) {
       const hasTable  = !!(order.table?.guid);
       const isBsTable = bsGuids.has(order.table?.guid ?? "");
@@ -375,6 +392,8 @@ async function fetchBsSales(venueKey, dates, showDates) {
          contribute revenue but must not inflate the displayed VIP sold count. */
       bookedTables: venueKey === "casa_neos_lounge" && isCnlOctFloor(date) ? vipSold : allSold,
       bsTablesSold: allSold,
+      ticketSales,
+      ticketCount,
       totalTables: vipInv || Object.values(tierMap).reduce((s, t) => s + t.tables.size, 0),
       vipSoldTables: vipSold,
       tierSummary,

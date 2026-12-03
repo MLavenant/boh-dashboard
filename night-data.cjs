@@ -124,6 +124,8 @@ function toastRecord(venueKey, date, night, today) {
       final,
       bsTotal: round2(night.totalRevenue != null ? night.totalRevenue : 0),
       tablesSold: night.bsTablesSold != null ? night.bsTablesSold : Object.keys(tables).length,
+      ticketSales: round2(night.ticketSales || 0),
+      ticketCount: night.ticketCount || 0,
       vipSold: night.vipSoldTables || 0,
       vipTotal: night.totalTables || 0,
       tiers: night.tierSummary || {}

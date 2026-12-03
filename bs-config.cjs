@@ -51,6 +51,8 @@ const BS_CONFIG = {
       '10A','11A','12A','S1','S2','S3','S4','S5','S6','S7','S8','S9','S10',
       'S11','S12','S13','S14','S15','S16','S17','S18','S19','S20','S21',
       'S22','S23','S24','S25','S26','S27','S28','S29','S30',
+      /* MM Club tables, counted exactly like the Lounge tables. */
+      '201','202','203','204','205','206','207','208','501','502','503','504',
     ]),
     startFrac: 0.979167,
     endFrac: 0.208333,
@@ -98,6 +100,8 @@ const VIP_TIER_MAP_MILA = {
   Gold:     { tables: new Set(['402','304','303','302','301','308','410','401']), minPerTable: 1000 },
   Booths:   { tables: new Set(['1','2','3','4','5','6','7','8','9','10','11','12','1A','2A','3A','4A','5A','6A','7A','8A','9A','10A','11A','12A']), minPerTable: 500 },
   Seating:  { tables: new Set(['S1','S2','S3','S4','S5','S6','S7','S8','S9','S10','S11','S12','S13','S14','S15','S16','S17','S18','S19','S20','S21','S22','S23','S24','S25','S26','S27','S28','S29','S30']), minPerTable: 200 },
+  /* MM Club: tables 201-208 and 501-504. Counted in BS and in Night DATA, kept out of the Flash VIP columns. */
+  'MM Club': { tables: new Set(['201','202','203','204','205','206','207','208','501','502','503','504']), minPerTable: 0 },
 };
 
 const VIP_TIER_MAP_CN_LOUNGE = {
