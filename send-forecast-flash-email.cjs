@@ -601,11 +601,15 @@ async function runUpdate2() {
   try {
     const live = day >= LIVE_FROM && FLASH_LIST.length > 0;
     if (day >= LIVE_FROM && !FLASH_LIST.length) throw new Error('No flash recipients: update2-recipients.txt is missing or empty on this PC');
-    const pack = await captureAllVenues(live ? FLASH_LIST : undefined, live ? [] : undefined);
+    /* Optional CC for the live flash (FORECAST_EMAIL_CC, ';' separated). Anyone in CC is taken out of To. */
+    const FLASH_CC = String(process.env.FORECAST_EMAIL_CC || '').split(/[;\r\n,]+/).map(s => s.trim()).filter(s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
+    const ccLow = new Set(FLASH_CC.map(s => s.toLowerCase()));
+    const toList = FLASH_LIST.filter(s => !ccLow.has(s.toLowerCase()));
+    const pack = await captureAllVenues(live ? toList : undefined, live ? FLASH_CC : undefined);
     /* Live: the same email as Forecast > Send all emails, to the full list, nothing added.
        Before LIVE_FROM: the old Matthias-only copy. */
     const subject = live
-      ? await sendFlashEmail(pack, { to: FLASH_LIST, cc: [], html: String(pack.htmlBody || ''), live: true })
+      ? await sendFlashEmail(pack, { to: toList, cc: FLASH_CC, html: String(pack.htmlBody || ''), live: true })
       : await sendFlashEmail(pack);
     await fbPut('/rdg/scrapeStatus/forecastEmail', {
       ...statusBase,
