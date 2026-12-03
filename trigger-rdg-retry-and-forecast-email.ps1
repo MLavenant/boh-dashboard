@@ -13,17 +13,19 @@ param(
   [string]$Job = 'both',
   [int]$WaitMinutes = 12,
   [int]$FreshMinutes = 90,
+  [switch]$NoEmail,
   [string]$Repo = 'MLavenant/boh-dashboard',
   [string]$Workflow = 'RDG Daily Forecast + Toast'
 )
 
 $ErrorActionPreference = 'Continue'
+try { Start-Transcript -Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'logs\retry-wait.log') -Append | Out-Null } catch {}
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Dispatch = Join-Path $Root 'trigger-rdg-daily-dispatch.ps1'
 $EmailBat = Join-Path $Root 'send-forecast-flash-email-local.bat'
 
 function Get-Runs {
-  try { return gh run list --repo $Repo --workflow $Workflow --event workflow_dispatch --limit 8 --json databaseId,status,conclusion,createdAt,updatedAt | ConvertFrom-Json } catch { return @() }
+  try { $x = gh run list --repo $Repo --workflow $Workflow --event workflow_dispatch --limit 8 --json databaseId,status,conclusion,createdAt,updatedAt | ConvertFrom-Json; foreach ($r in $x) { $r } } catch { }
 }
 
 $fresh = $null
@@ -45,7 +47,9 @@ if ($fresh) {
   Start-Sleep -Seconds 20
   $deadline = (Get-Date).AddMinutes($WaitMinutes)
   while ((Get-Date) -lt $deadline) {
-    $mine = Get-Runs | Where-Object { [DateTimeOffset]::Parse($_.createdAt).UtcDateTime -ge $start } |
+    $all = @(Get-Runs)
+    Write-Host ('poll: ' + $all.Count + ' runs, start=' + $start.ToString('o'))
+    $mine = $all | Where-Object { [DateTimeOffset]::Parse($_.createdAt).UtcDateTime -ge $start } |
       Sort-Object { [DateTimeOffset]::Parse($_.createdAt).UtcDateTime } | Select-Object -Last 1
     if ($mine -and $mine.status -eq 'completed') {
       Write-Host "Cloud refresh finished: run $($mine.databaseId) -> $($mine.conclusion)"
@@ -55,6 +59,7 @@ if ($fresh) {
   }
 }
 
+if ($NoEmail) { Write-Host 'NoEmail test - done'; exit 0 }
 $env:FORECAST_EMAIL_ATTEMPT = $Attempt
 $env:FORECAST_EMAIL_VIA = 'outlook'
 Write-Host "=== Retry $Attempt : local Outlook forecast email ==="
