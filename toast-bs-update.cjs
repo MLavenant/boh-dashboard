@@ -635,11 +635,22 @@ async function main() {
     byVenueDate[label] = merged;
   }
 
+  /* Ticket sales per night (Toast items named "ticket", whole business night, separate from bottle service). */
+  const ticketsByVenueDate = Object.assign({}, (prevToast && prevToast.ticketsByVenueDate) || {});
+  for (const vk of venueKeys) {
+    const label = BS_CONFIG[vk].label;
+    const m = Object.assign({}, ticketsByVenueDate[label] || {});
+    const nn = allNights[vk] || {};
+    Object.keys(nn).forEach(d => { if (nn[d] && nn[d].ticketSales != null) m[d] = nn[d].ticketSales; });
+    ticketsByVenueDate[label] = m;
+  }
+
   const toastLivePayload = {
     updatedAt: new Date().toISOString(),
     miamiDay: miamiToday(),
     source: "toast_api_cloud_excel",
     byVenueDate,
+    ticketsByVenueDate,
     updates
   };
   const toastCode = await fbPut("/rdg/toastActuals", toastLivePayload);
