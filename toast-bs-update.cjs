@@ -319,18 +319,24 @@ async function fetchBsSales(venueKey, dates, showDates) {
        contains "ticket", all checks of the night, no table or time-window filter. 0 when none were sold. */
     let ticketSales = 0;
     let ticketCount = 0;
+    let ticketPrepaid = 0;
     for (const order of orders) {
       for (const check of (order.checks || [])) {
         if (check.voided) continue;
         for (const sel of (check.selections || [])) {
           if (sel.voided) continue;
           if (!/ticket/i.test(String(sel.displayName || ""))) continue;
+          /* A ticket item rung on a TABLE is the FourVenues prepaid deposit for that table; Toast then applies it as an
+             OTHER tender on the table's bottle checks, which BS already counts. Adding it again would double count, so it is
+             tracked separately (ticketPrepaid). Only table-less ticket items are real ticket sales. */
+          if (order.table?.guid) { ticketPrepaid += sel.price || 0; continue; }
           ticketSales += sel.price || 0;
           ticketCount += (sel.quantity == null ? 1 : sel.quantity);
         }
       }
     }
     ticketSales = Math.round(ticketSales * 100) / 100;
+    ticketPrepaid = Math.round(ticketPrepaid * 100) / 100;
 
     for (const order of orders) {
       const hasTable  = !!(order.table?.guid);
@@ -394,6 +400,7 @@ async function fetchBsSales(venueKey, dates, showDates) {
       bsTablesSold: allSold,
       ticketSales,
       ticketCount,
+      ticketPrepaid,
       totalTables: vipInv || Object.values(tierMap).reduce((s, t) => s + t.tables.size, 0),
       vipSoldTables: vipSold,
       tierSummary,
