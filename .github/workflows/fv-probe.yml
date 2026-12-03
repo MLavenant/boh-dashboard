@@ -1,0 +1,15 @@
+name: FV probe (temporary)
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci || npm install
+      - env:
+          FV_API_KEY_MILA: ${{ secrets.FV_API_KEY_MILA }}
+        run: node fv-probe-tickets.cjs
