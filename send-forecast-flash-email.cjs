@@ -48,12 +48,12 @@ const FCAST_TO = [
 /* No CC (Gabrielle was removed). */
 const FCAST_CC = [];
 
-/* UPDATE #2: a second flash on weekday afternoons (default 7 PM ET), same pack and same subject,
+/* UPDATE #2: a second flash on weekday afternoons (default 5 PM ET), same pack and same subject,
    with "UPDATE #2" in front. The 9:00 / 9:30 flash above is unchanged.
    Run with FORECAST_EMAIL_MODE=update2 (send-forecast-update2-local.ps1 does this).
    FORECAST_UPDATE2_TEST=1 sends only to ALERT_TO, skips the time/once-a-day gates, and writes no status. */
 const MODE = String(process.env.FORECAST_EMAIL_MODE || '').trim().toLowerCase();
-const UPDATE2_HOUR_ET = Number(process.env.FORECAST_UPDATE2_HOUR || 19);
+const UPDATE2_HOUR_ET = Number(process.env.FORECAST_UPDATE2_HOUR || 17);
 const UPDATE2_TEST = String(process.env.FORECAST_UPDATE2_TEST || '').trim() === '1';
 /* The UPDATE #2 distribution list is private (this repo is public). It lives in update2-recipients.txt next to this
    script (one address per line, gitignored) or in FORECAST_UPDATE2_TO (';' separated). */
@@ -68,7 +68,7 @@ function loadUpdate2Recipients() {
 }
 const UPDATE2_TO = MODE === 'update2' ? loadUpdate2Recipients() : [];
 /* The same list gets the morning flash. Both go live on LIVE_FROM (Miami date); before that the morning flash
-   keeps its old Matthias-only copy and the 7 PM update does not send. */
+   keeps its old Matthias-only copy and the 5 PM update does not send. */
 const LIVE_FROM = String(process.env.FORECAST_LIVE_FROM || '2026-12-03').trim();
 const FLASH_LIST = MODE === 'update2' ? UPDATE2_TO : loadUpdate2Recipients();
 
