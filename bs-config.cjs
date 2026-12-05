@@ -155,8 +155,8 @@ function isCnlOctFloor(dateStr) {
 
 /* ---------------------------------------------------------------------------------------------
  * Art Basel week, Casa Neos Beach Club (Fri Dec 4 - Sun Dec 6, 2026): the "Casa Neos Parcel" floor plan.
- * 45 tables = the regular Beach Club tables on the plan + the new P tables (same plan as the 3D / Flash).
- * Cabanas, D6/D7 and 28/47/48/49/56 are not on this plan, so they are not counted this week.
+ * 45 plan tables = the regular Beach Club tables on the plan + the new P tables (same plan as the 3D / Flash).
+ * BS also counts the off-plan tables: C1-C15, C1A-C15A, D6, D7, 28, 47, 48, 49, 56 (tiers "Cabana" and "Other").
  * ------------------------------------------------------------------------------------------- */
 const BASEL_BC_FIRST = '2026-12-04';
 const BASEL_BC_LAST = '2026-12-06';
@@ -169,7 +169,11 @@ const VIP_TIER_MAP_BASEL = {
   SIGNATURE: { tables: new Set(['31','32','35','36','41','42','43','44','45','P63','P64','P65','P71','P72','P73']), minPerTable: 18000 },
   RESERVE:   { tables: new Set(['19','20','21','22','23']), minPerTable: 10000 },
   SLIP:      { tables: new Set(['D1','D2','D3','D4','D5']), minPerTable: 10000 },
+  /* Off-plan but counted in BS (kept out of the 45-table VIP columns, like Cabana/Deck always were). */
+  Cabana:    { tables: new Set(Array.from({ length: 15 }, (_, i) => 'C' + (i + 1)).concat(Array.from({ length: 15 }, (_, i) => 'C' + (i + 1) + 'A'))), minPerTable: 0 },
+  Other:     { tables: new Set(['D6','D7','28','47','48','49','56','P68','P69','P70','P78','P79']), minPerTable: 0 },
 };
+const BASEL_PLAN_TIERS = ['ESSENTIAL','PREMIER','GRAND','SELECT','SIGNATURE','RESERVE','SLIP'];
 const BASEL_BC_TABLES = new Set(
   Object.values(VIP_TIER_MAP_BASEL).reduce((a, t) => a.concat([...t.tables]), [])
 );
@@ -181,7 +185,7 @@ function isBaselBeach(venueKey, dateStr) {
 /**
  * Time window of one night. Normally the venue's own window. Basel week at the Beach Club:
  *   Fri Dec 4: party ran 3 PM, so 2:30 - 8:00 PM (as before).
- *   Sat Dec 5 + Sun Dec 6: party moved from 3 PM to 10 PM, so 9:30 PM - 5:00 AM (30 min before the party, like 2:30 for 3 PM).
+ *   Sat Dec 5 + Sun Dec 6: party moved from 3 PM to 10 PM, so 10:00 PM - 5:00 AM.
  * exactTz = convert with real New York time (EST in December). The old code subtracts a fixed 4 hours (EDT).
  */
 function getBsWindow(venueKey, dateStr) {
@@ -190,7 +194,7 @@ function getBsWindow(venueKey, dateStr) {
     if (dateStr === BASEL_BC_FIRST) {
       return { startFrac: 0.604167, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
     }
-    return { startFrac: 0.895833, endFrac: 0.208333, crossesMidnight: true, exactTz: true };
+    return { startFrac: 0.916667, endFrac: 0.208333, crossesMidnight: true, exactTz: true }; /* 10:00 PM - 5:00 AM */
   }
   if (!cfg) return null;
   return { startFrac: cfg.startFrac, endFrac: cfg.endFrac, crossesMidnight: !!cfg.crossesMidnight, exactTz: false };
@@ -220,7 +224,7 @@ function getVipTierMap(venueKey, dateStr) {
 }
 
 function getVipDisplayTiers(venueKey, dateStr) {
-  if (isBaselBeach(venueKey, dateStr)) return Object.keys(VIP_TIER_MAP_BASEL);
+  if (isBaselBeach(venueKey, dateStr)) return BASEL_PLAN_TIERS;
   if (venueKey === 'casa_neos' && isCnbcSummerRoof(dateStr)) {
     return ['Diamond', 'Prestige', 'Platinum', 'Gold'];
   }

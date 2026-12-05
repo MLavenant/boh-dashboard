@@ -413,7 +413,7 @@ async function fetchBsSales(venueKey, dates, showDates) {
       totalRevenue: Math.round(rounded),
       /* Oct 1 Lounge inventory is the 15 VIP floor tables; ancillary L tables
          contribute revenue but must not inflate the displayed VIP sold count. */
-      bookedTables: venueKey === "casa_neos_lounge" && isCnlOctFloor(date) ? vipSold : allSold,
+      bookedTables: (venueKey === "casa_neos_lounge" && isCnlOctFloor(date)) || isBaselBeach(venueKey, date) ? vipSold : allSold,
       bsTablesSold: allSold,
       ticketSales,
       ticketCount,
