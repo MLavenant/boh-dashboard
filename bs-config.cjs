@@ -192,7 +192,8 @@ function getBsWindow(venueKey, dateStr) {
   const cfg = BS_CONFIG[venueKey];
   if (isBaselBeach(venueKey, dateStr)) {
     if (dateStr === BASEL_BC_FIRST) {
-      return { startFrac: 0.604167, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
+      /* 2:00 - 8:00 PM (was 2:30): P63 opened at 2:00 PM and must count. */
+      return { startFrac: 0.583333, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
     }
     return { startFrac: 0.916667, endFrac: 0.208333, crossesMidnight: true, exactTz: true }; /* 10:00 PM - 5:00 AM */
   }
