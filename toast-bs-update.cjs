@@ -36,7 +36,16 @@ const {
   isOperatingDay,
   isCnbcSummerRoof,
   isCnlOctFloor,
+  isBaselBeach,
+  getBsWindow,
 } = require("./bs-config.cjs");
+
+const NY_HM = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" });
+/** Real New York time of day (0..1), correct in both EST and EDT. */
+function nyTimeFrac(iso) {
+  const [h, m] = NY_HM.format(new Date(iso)).split(":").map(Number);
+  return (((h % 24) * 60) + m) / 1440;
+}
 
 function log(msg) {
   const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
@@ -290,7 +299,8 @@ async function fetchBsSales(venueKey, dates, showDates) {
   const token = await getToken();
   const mapCache = new Map();
   async function mapsForDate(date) {
-    const key = (venueKey === "casa_neos" && isCnbcSummerRoof(date)) ? "roof"
+    const key = isBaselBeach(venueKey, date) ? "basel"
+      : (venueKey === "casa_neos" && isCnbcSummerRoof(date)) ? "roof"
       : (venueKey === "casa_neos_lounge" && isCnlOctFloor(date)) ? "cnl-oct"
       : "base";
     if (!mapCache.has(key)) {
@@ -345,11 +355,18 @@ async function fetchBsSales(venueKey, dates, showDates) {
 
       const openedUtc = order.openedDate;
       if (!openedUtc) continue;
-      const localMs  = new Date(openedUtc).getTime() - 4 * 60 * 60 * 1000;
-      const localDate = new Date(localMs);
-      const timeFrac  = (localDate.getUTCHours() * 60 + localDate.getUTCMinutes()) / 1440;
+      const win = getBsWindow(venueKey, date) || cfg;
+      let timeFrac;
+      if (win.exactTz) {
+        /* Basel week: real New York time (EST in December). */
+        timeFrac = nyTimeFrac(openedUtc);
+      } else {
+        const localMs  = new Date(openedUtc).getTime() - 4 * 60 * 60 * 1000;
+        const localDate = new Date(localMs);
+        timeFrac = (localDate.getUTCHours() * 60 + localDate.getUTCMinutes()) / 1440;
+      }
       const isSunday  = new Date(date + "T12:00:00Z").getUTCDay() === 0;
-      const startFrac = (isSunday && cfg.sundayStartFrac !== undefined) ? cfg.sundayStartFrac : cfg.startFrac;
+      const startFrac = (!win.exactTz && isSunday && cfg.sundayStartFrac !== undefined) ? cfg.sundayStartFrac : win.startFrac;
       /* Off-calendar show nights (Labor Day Monday CNBC, MILA Sunday): use lounge-style
          overnight window so evening BS is not cut off at 8 PM beach hours. */
       let inWindow;
@@ -359,9 +376,9 @@ async function fetchBsSales(venueKey, dates, showDates) {
         inWindow = timeFrac >= nightStart || timeFrac <= nightEnd ||
           (timeFrac >= cfg.startFrac && timeFrac <= cfg.endFrac);
       } else {
-        inWindow = cfg.crossesMidnight
-          ? (timeFrac >= startFrac || timeFrac <= cfg.endFrac)
-          : (timeFrac >= startFrac && timeFrac <= cfg.endFrac);
+        inWindow = win.crossesMidnight
+          ? (timeFrac >= startFrac || timeFrac <= win.endFrac)
+          : (timeFrac >= startFrac && timeFrac <= win.endFrac);
       }
       if (!inWindow) continue;
 

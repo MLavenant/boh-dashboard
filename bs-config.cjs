@@ -153,9 +153,53 @@ function isCnlOctFloor(dateStr) {
   return String(dateStr || '') >= '2026-10-01';
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Art Basel week, Casa Neos Beach Club (Fri Dec 4 - Sun Dec 6, 2026): the "Casa Neos Parcel" floor plan.
+ * 45 tables = the regular Beach Club tables on the plan + the new P tables (same plan as the 3D / Flash).
+ * Cabanas, D6/D7 and 28/47/48/49/56 are not on this plan, so they are not counted this week.
+ * ------------------------------------------------------------------------------------------- */
+const BASEL_BC_FIRST = '2026-12-04';
+const BASEL_BC_LAST = '2026-12-06';
+
+const VIP_TIER_MAP_BASEL = {
+  ESSENTIAL: { tables: new Set(['24','25','26','27']), minPerTable: 14000 },
+  PREMIER:   { tables: new Set(['33','34','46','51','52','53','54','55','P66','P67']), minPerTable: 20000 },
+  GRAND:     { tables: new Set(['P61','P62']), minPerTable: 50000 },
+  SELECT:    { tables: new Set(['P74','P75','P76','P77']), minPerTable: 13000 },
+  SIGNATURE: { tables: new Set(['31','32','35','36','41','42','43','44','45','P63','P64','P65','P71','P72','P73']), minPerTable: 18000 },
+  RESERVE:   { tables: new Set(['19','20','21','22','23']), minPerTable: 10000 },
+  SLIP:      { tables: new Set(['D1','D2','D3','D4','D5']), minPerTable: 10000 },
+};
+const BASEL_BC_TABLES = new Set(
+  Object.values(VIP_TIER_MAP_BASEL).reduce((a, t) => a.concat([...t.tables]), [])
+);
+
+function isBaselBeach(venueKey, dateStr) {
+  return venueKey === 'casa_neos' && String(dateStr || '') >= BASEL_BC_FIRST && String(dateStr || '') <= BASEL_BC_LAST;
+}
+
+/**
+ * Time window of one night. Normally the venue's own window. Basel week at the Beach Club:
+ *   Fri Dec 4: party ran 3 PM, so 2:30 - 8:00 PM (as before).
+ *   Sat Dec 5 + Sun Dec 6: party moved from 3 PM to 10 PM, so 9:30 PM - 5:00 AM (30 min before the party, like 2:30 for 3 PM).
+ * exactTz = convert with real New York time (EST in December). The old code subtracts a fixed 4 hours (EDT).
+ */
+function getBsWindow(venueKey, dateStr) {
+  const cfg = BS_CONFIG[venueKey];
+  if (isBaselBeach(venueKey, dateStr)) {
+    if (dateStr === BASEL_BC_FIRST) {
+      return { startFrac: 0.604167, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
+    }
+    return { startFrac: 0.895833, endFrac: 0.208333, crossesMidnight: true, exactTz: true };
+  }
+  if (!cfg) return null;
+  return { startFrac: cfg.startFrac, endFrac: cfg.endFrac, crossesMidnight: !!cfg.crossesMidnight, exactTz: false };
+}
+
 function getBsTables(venueKey, dateStr) {
   const cfg = BS_CONFIG[venueKey];
   if (!cfg) return new Set();
+  if (isBaselBeach(venueKey, dateStr)) return BASEL_BC_TABLES;
   if (venueKey === 'casa_neos' && isCnbcSummerRoof(dateStr) && cfg.rooftopTables) {
     return cfg.rooftopTables;
   }
@@ -164,6 +208,7 @@ function getBsTables(venueKey, dateStr) {
 }
 
 function getVipTierMap(venueKey, dateStr) {
+  if (isBaselBeach(venueKey, dateStr)) return VIP_TIER_MAP_BASEL;
   if (venueKey === 'casa_neos') {
     return isCnbcSummerRoof(dateStr) ? VIP_TIER_MAP_ROOFTOP : VIP_TIER_MAP_BEACH;
   }
@@ -175,6 +220,7 @@ function getVipTierMap(venueKey, dateStr) {
 }
 
 function getVipDisplayTiers(venueKey, dateStr) {
+  if (isBaselBeach(venueKey, dateStr)) return Object.keys(VIP_TIER_MAP_BASEL);
   if (venueKey === 'casa_neos' && isCnbcSummerRoof(dateStr)) {
     return ['Diamond', 'Prestige', 'Platinum', 'Gold'];
   }
@@ -195,6 +241,7 @@ function includeNoTable(venueKey, dateStr) {
 function isOperatingDay(venueKey, dateStr) {
   const cfg = BS_CONFIG[venueKey];
   if (!cfg || !cfg.days) return true;
+  if (isBaselBeach(venueKey, dateStr)) return true;
   const dow = new Date(dateStr + 'T12:00:00').getDay();
   return cfg.days.includes(dow);
 }
@@ -212,6 +259,10 @@ module.exports = {
   VIP_DISPLAY_TIERS,
   isCnbcSummerRoof,
   isCnlOctFloor,
+  isBaselBeach,
+  getBsWindow,
+  BASEL_BC_TABLES,
+  VIP_TIER_MAP_BASEL,
   getBsTables,
   getVipTierMap,
   getVipDisplayTiers,
