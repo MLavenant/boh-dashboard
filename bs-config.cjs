@@ -184,19 +184,14 @@ function isBaselBeach(venueKey, dateStr) {
 
 /**
  * Time window of one night. Normally the venue's own window. Basel week at the Beach Club:
- *   Fri Dec 4: party ran 3 PM, so 2:30 - 8:00 PM (as before).
- *   Sat Dec 5 + Sun Dec 6: party moved from 3 PM to 10 PM, so 10:00 PM - 5:00 AM.
+ *   Fri Dec 4, Sat Dec 5, Sun Dec 6: 3:00 PM - 10:00 PM (P tables count all night).
  * exactTz = convert with real New York time (EST in December). The old code subtracts a fixed 4 hours (EDT).
  */
 function getBsWindow(venueKey, dateStr) {
   const cfg = BS_CONFIG[venueKey];
   if (isBaselBeach(venueKey, dateStr)) {
-    /* Fri Dec 4 and Sat Dec 5: Toast shows the party ran in the afternoon (checks opened ~3-8 PM), so the day window. */
-    if (dateStr === BASEL_BC_FIRST || dateStr === '2026-12-05') {
-      /* 2:00 - 8:00 PM (was 2:30): P63 opened at 2:00 PM and must count. */
-      return { startFrac: 0.583333, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
-    }
-    return { startFrac: 0.916667, endFrac: 0.208333, crossesMidnight: true, exactTz: true }; /* 10:00 PM - 5:00 AM */
+    /* All three Basel nights (Fri Dec 4, Sat Dec 5, Sun Dec 6): 3:00 PM - 10:00 PM. */
+    return { startFrac: 0.625, endFrac: 0.916667, crossesMidnight: false, exactTz: true };
   }
   if (!cfg) return null;
   return { startFrac: cfg.startFrac, endFrac: cfg.endFrac, crossesMidnight: !!cfg.crossesMidnight, exactTz: false };
