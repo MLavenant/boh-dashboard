@@ -37,6 +37,7 @@ const {
   isCnbcSummerRoof,
   isCnlOctFloor,
   isBaselBeach,
+  isBaselAllNightTable,
   getBsWindow,
 } = require("./bs-config.cjs");
 
@@ -380,9 +381,8 @@ async function fetchBsSales(venueKey, dates, showDates) {
           ? (timeFrac >= startFrac || timeFrac <= win.endFrac)
           : (timeFrac >= startFrac && timeFrac <= win.endFrac);
       }
-      if (!inWindow) continue;
-
       const tname = hasTable ? (guidToName[order.table.guid] || "") : "";
+      if (!inWindow && !isBaselAllNightTable(venueKey, date, tname)) continue;
       for (const check of (order.checks || [])) {
         if (check.voided) continue;
         const amt = (check.selections || []).filter(s => !s.voided).reduce((s, sel) => s + (sel.price || 0), 0);

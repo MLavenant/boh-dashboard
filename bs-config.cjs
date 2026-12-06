@@ -191,7 +191,8 @@ function isBaselBeach(venueKey, dateStr) {
 function getBsWindow(venueKey, dateStr) {
   const cfg = BS_CONFIG[venueKey];
   if (isBaselBeach(venueKey, dateStr)) {
-    if (dateStr === BASEL_BC_FIRST) {
+    /* Fri Dec 4 and Sat Dec 5: Toast shows the party ran in the afternoon (checks opened ~3-8 PM), so the day window. */
+    if (dateStr === BASEL_BC_FIRST || dateStr === '2026-12-05') {
       /* 2:00 - 8:00 PM (was 2:30): P63 opened at 2:00 PM and must count. */
       return { startFrac: 0.583333, endFrac: 0.833333, crossesMidnight: false, exactTz: true };
     }
@@ -199,6 +200,11 @@ function getBsWindow(venueKey, dateStr) {
   }
   if (!cfg) return null;
   return { startFrac: cfg.startFrac, endFrac: cfg.endFrac, crossesMidnight: !!cfg.crossesMidnight, exactTz: false };
+}
+
+/** Basel week: the new P tables (P61-P79) count for the whole business night, whatever time the check was opened. */
+function isBaselAllNightTable(venueKey, dateStr, tableName) {
+  return isBaselBeach(venueKey, dateStr) && /^P\d+$/i.test(String(tableName || ''));
 }
 
 function getBsTables(venueKey, dateStr) {
@@ -265,6 +271,7 @@ module.exports = {
   isCnbcSummerRoof,
   isCnlOctFloor,
   isBaselBeach,
+  isBaselAllNightTable,
   getBsWindow,
   BASEL_BC_TABLES,
   VIP_TIER_MAP_BASEL,
