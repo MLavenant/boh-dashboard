@@ -26,6 +26,7 @@
 'use strict';
 
 const https = require('https');
+const crypto = require('crypto');
 const toast = require('./toast-bs-update.cjs');
 const { BS_CONFIG, getVipTierMap, isOperatingDay } = require('./bs-config.cjs');
 
@@ -149,6 +150,15 @@ function isoOf(v) {
   return isNaN(d) ? String(v) : d.toISOString();
 }
 
+function ownerHash(b) {
+  const raw = String(b.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const key = (raw && raw.length >= 2 && !/^(walk\s*-?\s*in|guest|vip|table|tbd|n\/a|unknown)$/i.test(raw))
+    ? 'n:' + raw
+    : (b.client_id ? 'c:' + String(b.client_id).trim() : '');
+  if (!key) return '';
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 10);
+}
+
 function compactBooking(b, tierOf) {
   const spaces = String(b.space_name || '').split(',').map(s => s.trim()).filter(Boolean);
   const price = Number(b.price) || 0;
@@ -168,6 +178,7 @@ function compactBooking(b, tierOf) {
   const per = spaces.length ? price / spaces.length : price;
   return {
     id: String(b._id || b.id || ''),
+    ownerKey: ownerHash(b),
     status: String(b.status || b.state || ''),
     price: round2(price),
     spaces,
@@ -188,6 +199,30 @@ function fvRecord(venueKey, date, bookings, today) {
   const mins = tierMins(venueKey, date);
   const list = (bookings || []).map(b => compactBooking(b, tierOf));
   const countable = list.filter(b => fvClient.isCountableStatus(b.status));
+
+  /* Join multiple tables owned by the same guest (same ownerKey) or booked together on one booking
+     so one table never skews FV or Toast averages while its sibling table carries $0. */
+  const groupsByKey = {};
+  countable.forEach(b => {
+    const gk = b.ownerKey ? ('o:' + b.ownerKey) : ('b:' + b.id);
+    if (!groupsByKey[gk]) groupsByKey[gk] = { bookings: [], tables: [], price: 0 };
+    groupsByKey[gk].bookings.push(b);
+    groupsByKey[gk].price += b.price;
+    b.spaces.forEach(s => { if (groupsByKey[gk].tables.indexOf(s) < 0) groupsByKey[gk].tables.push(s); });
+  });
+  const joinedGroups = [];
+  Object.keys(groupsByKey).forEach(gk => {
+    const g = groupsByKey[gk];
+    if (g.tables.length > 1) {
+      const per = round2(g.price / g.tables.length);
+      g.bookings.forEach(b => {
+        b.perTable = per;
+        b.joinedTables = g.tables.slice();
+      });
+      joinedGroups.push({ tables: g.tables.slice(), fvTotal: round2(g.price), fvPerTable: per });
+    }
+  });
+
   const byTier = {};
   countable.forEach(b => {
     b.spaces.forEach((s, i) => {
@@ -214,9 +249,67 @@ function fvRecord(venueKey, date, bookings, today) {
       cancelled: list.length - countable.length,
       firstSold: stamps[0] || null,
       lastSold: stamps[stamps.length - 1] || null,
+      joinedOwners: joinedGroups.length,
       byTier
     },
-    detail: { capturedAt, bookings: list }
+    detail: { capturedAt, bookings: list, joinedGroups }
+  };
+}
+
+function applyJoinedToastAllocation(toastSummary, toastDetail, joinedGroups, venueKey, date) {
+  if (!toastSummary || !toastDetail || !toastDetail.tables || !joinedGroups || !joinedGroups.length) return null;
+  const rawTables = toastDetail.rawTables || Object.assign({}, toastDetail.tables);
+  const newTables = Object.assign({}, rawTables);
+  const tableTier = Object.assign({}, toastDetail.tableTier || {});
+  const tierOf = tableTierMap(venueKey, date);
+  let changed = false;
+  joinedGroups.forEach(g => {
+    const tbls = (g.tables || []).filter(Boolean);
+    if (tbls.length < 2) return;
+    let sum = 0;
+    let anyToast = false;
+    tbls.forEach(t => {
+      if (rawTables[t] != null && Number(rawTables[t]) > 0) {
+        sum += Number(rawTables[t]);
+        anyToast = true;
+      }
+    });
+    if (!anyToast) return;
+    const per = round2(sum / tbls.length);
+    tbls.forEach(t => {
+      newTables[t] = per;
+      if (!tableTier[t]) tableTier[t] = tierOf[t] || 'Other';
+    });
+    g.toastTotal = round2(sum);
+    g.toastPerTable = per;
+    changed = true;
+  });
+  if (!changed) return null;
+  /* Recompute toastSummary.tiers from newTables so tier averages reflect joined-owner allocation. */
+  const newTiers = {};
+  const oldTiers = toastSummary.tiers || {};
+  Object.keys(oldTiers).forEach(tn => {
+    newTiers[tn] = Object.assign({}, oldTiers[tn], { sales: 0, totalSales: 0, sold: 0, soldTables: 0, avgPerTable: 0 });
+  });
+  Object.keys(newTables).forEach(t => {
+    const val = Number(newTables[t]) || 0;
+    if (!(val > 0)) return;
+    const tn = tableTier[t] || tierOf[t] || 'Other';
+    if (!newTiers[tn]) newTiers[tn] = { sales: 0, totalSales: 0, sold: 0, soldTables: 0, total: 0, totalTables: 0, minPerTable: 0, avgPerTable: 0 };
+    newTiers[tn].sales += val;
+    newTiers[tn].totalSales += val;
+    newTiers[tn].sold += 1;
+    newTiers[tn].soldTables += 1;
+  });
+  Object.keys(newTiers).forEach(tn => {
+    const o = newTiers[tn];
+    o.sales = Math.round(o.sales);
+    o.totalSales = Math.round(o.totalSales);
+    o.avgPerTable = o.sold > 0 ? Math.round(o.sales / o.sold) : 0;
+  });
+  return {
+    summary: Object.assign({}, toastSummary, { tiers: newTiers, joinedOwners: joinedGroups.length }),
+    detail: Object.assign({}, toastDetail, { tables: newTables, rawTables, tableTier, joinedOwners: joinedGroups.length })
   };
 }
 
@@ -351,6 +444,15 @@ async function main() {
           const rec = fvRecord(vk, d, bookings, today);
           if (!rec.summary.count && !rec.summary.cancelled) continue;
           if (!dry) {
+            if (rec.detail.joinedGroups && rec.detail.joinedGroups.length) {
+              const tSum = await fbRequest('GET', `/nightData/${k}/toast`);
+              const tDet = await fbRequest('GET', `/nightDetail/${k}/toast`);
+              const joined = applyJoinedToastAllocation(tSum.data, tDet.data, rec.detail.joinedGroups, vk, d);
+              if (joined) {
+                await fbWrite('PUT', `/nightData/${k}/toast`, joined.summary);
+                await fbWrite('PUT', `/nightDetail/${k}/toast`, joined.detail);
+              }
+            }
             const a = await fbWrite('PUT', `/nightData/${k}/fv`, rec.summary);
             await fbWrite('PUT', `/nightDetail/${k}/fv`, rec.detail);
             await fbWrite('PATCH', `/nightData/${k}`, { venue: label, date: d });
