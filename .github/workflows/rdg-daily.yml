@@ -11,8 +11,8 @@ name: RDG Daily Forecast + Toast
 
 on:
   schedule:
-    # Single morning pull only (~8:00 AM ET) while throttling FourVenues API queries
-    - cron: "0 13 * * *"
+    # Single morning pull at 9:00 AM ET (14:00 UTC) — Toast + FourVenues Integrations API only
+    - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:
       job:
