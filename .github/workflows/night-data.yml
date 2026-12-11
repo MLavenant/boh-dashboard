@@ -8,8 +8,7 @@ name: RDG Night DATA
 # Daily run: last 10 nights. Manual run: set from/to to backfill.
 
 on:
-  schedule:
-    - cron: "45 14 * * *"
+  # Schedule paused while throttling FourVenues API queries to 1 morning pull/day (rdg-daily.yml).
   workflow_dispatch:
     inputs:
       from:

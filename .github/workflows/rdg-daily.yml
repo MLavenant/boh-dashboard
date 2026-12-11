@@ -11,12 +11,8 @@ name: RDG Daily Forecast + Toast
 
 on:
   schedule:
-    # LATE BACKUP only (GitHub often delays these by hours)
-    - cron: "30 12 * * *"
+    # Single morning pull only (~8:00 AM ET) while throttling FourVenues API queries
     - cron: "0 13 * * *"
-    - cron: "0 14 * * *"
-    # Afternoon catch-up ~2:00 PM ET for late Toast settlements
-    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
       job:
