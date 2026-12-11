@@ -69,6 +69,10 @@ async function ensureDataFresh(opts) {
     return { ok: true, reason: '', fv: snap.fv, toast: snap.toast, dispatched: false };
   }
   log(o.force ? 'Forced refresh requested.' : `Stale: ${snap.problems.join(' | ')}`);
+  if (o.dispatch === false && !o.force) {
+    /* Read-only check: no cloud pull is started. Callers decide what to do with stale data. */
+    return { ok: false, reason: `Stale (no pull started): ${snap.problems.join(' | ')}`, fv: snap.fv, toast: snap.toast, dispatched: false };
+  }
   const started = Date.now() - 5000;
   try {
     dispatch();

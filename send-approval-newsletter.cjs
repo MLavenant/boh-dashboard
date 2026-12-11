@@ -252,10 +252,10 @@ async function sendAlert(reason) {
   }
 
   try {
-    /* Only send when FourVenues AND Toast were both pulled in the last 45 minutes (the pull is started here if older). */
+    /* Reads the latest saved data only. No cloud pull is started here; the morning schedule owns the Toast and FourVenues pulls. */
     if (!DRY) {
-      const gate = await ensureDataFresh({ maxAgeMin: 45, waitMin: 12 });
-      if (!gate.ok) throw new Error(`Not sent: ${gate.reason}`);
+      const gate = await ensureDataFresh({ maxAgeMin: 45, dispatch: false });
+      if (!gate.ok) log(`Data older than 45 min (${gate.reason}). Sending the latest saved data; no pull started.`);
     }
     const summary = await readSummary();
     const mail = buildEmail(summary, et);
