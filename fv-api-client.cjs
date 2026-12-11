@@ -74,39 +74,78 @@ function resolveVenue(venueKeyOrName) {
   ) || null;
 }
 
-async function apiGet(apiKey, pathAndQuery, { retries = 3 } = {}) {
+const FV_CACHE_TTL_MS = 10 * 60 * 1000;
+const _fvCache = new Map();
+const _fvInFlight = new Map();
+let _fvCallCount = 0;
+
+function parseRetryAfterMs(headerVal) {
+  if (!headerVal) return null;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs * 1000, 60000);
+  const dt = Date.parse(headerVal);
+  if (Number.isFinite(dt)) return Math.min(Math.max(dt - Date.now(), 0), 60000);
+  return null;
+}
+
+async function apiGet(apiKey, pathAndQuery, { retries = 3, bypassCache = false } = {}) {
   const url = pathAndQuery.startsWith('http') ? pathAndQuery : `${BASE}${pathAndQuery}`;
-  let lastErr = null;
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(url, {
-        headers: {
-          'X-Api-Key': apiKey,
-          Accept: 'application/json'
-        }
-      });
-      const text = await res.text();
-      let data = null;
-      try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
-      if (!res.ok) {
-        const msg = (data && (data.error || data.message)) || text.slice(0, 200);
-        const err = new Error(`FourVenues API ${res.status} ${pathAndQuery}: ${msg}`);
-        /* Retry transient rate limits / gateway errors. */
-        if ((res.status === 429 || res.status >= 500) && attempt < retries) {
-          await new Promise(r => setTimeout(r, 400 * attempt));
-          lastErr = err;
-          continue;
-        }
-        throw err;
-      }
-      return data;
-    } catch (e) {
-      lastErr = e;
-      if (attempt >= retries) throw e;
-      await new Promise(r => setTimeout(r, 400 * attempt));
-    }
+  const cacheKey = `${String(apiKey || '').slice(-8)}|${url}`;
+  const now = Date.now();
+  if (!bypassCache) {
+    const hit = _fvCache.get(cacheKey);
+    if (hit && hit.exp > now) return hit.data;
+    if (_fvInFlight.has(cacheKey)) return _fvInFlight.get(cacheKey);
   }
-  throw lastErr || new Error('FourVenues API failed');
+  const job = (async () => {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      _fvCallCount++;
+      const callNum = _fvCallCount;
+      const ts = new Date().toISOString();
+      try {
+        const res = await fetch(url, {
+          headers: {
+            'X-Api-Key': apiKey,
+            Accept: 'application/json'
+          }
+        });
+        console.log(`[FV-API] ${ts} GET ${pathAndQuery} -> ${res.status} (#${callNum})`);
+        const text = await res.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+        if (!res.ok) {
+          const msg = (data && (data.error || data.message)) || text.slice(0, 200);
+          const err = new Error(`FourVenues API ${res.status} ${pathAndQuery}: ${msg}`);
+          err.status = res.status;
+          /* Retry only 429 or 5xx with exponential backoff (respecting Retry-After); max 3 attempts. */
+          if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+            const raMs = parseRetryAfterMs(res.headers && res.headers.get && res.headers.get('retry-after'));
+            const waitMs = raMs != null ? raMs : (1000 * Math.pow(2, attempt - 1));
+            await new Promise(r => setTimeout(r, waitMs));
+            lastErr = err;
+            continue;
+          }
+          throw err;
+        }
+        _fvCache.set(cacheKey, { data, exp: Date.now() + FV_CACHE_TTL_MS });
+        return data;
+      } catch (e) {
+        lastErr = e;
+        /* Do not retry 4xx client errors (other than 429 handled above). */
+        if (e && e.status && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
+        if (attempt >= retries) throw e;
+        await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+      }
+    }
+    throw lastErr || new Error('FourVenues API failed');
+  })();
+  if (!bypassCache) _fvInFlight.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    if (!bypassCache) _fvInFlight.delete(cacheKey);
+  }
 }
 
 function isoDate(d) {
