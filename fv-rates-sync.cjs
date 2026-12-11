@@ -147,6 +147,14 @@ async function fbPut(fbPath, data) {
   return r.json();
 }
 
+async function writeChannelStatus(status) {
+  try {
+    await fbPut('/rdg/scrapeStatus/fourvenuesChannel', status);
+  } catch (e) {
+    console.log(`[fv-rates-sync] status write failed: ${e.message}`);
+  }
+}
+
 async function main() {
   const today = miamiDateOf(new Date().toISOString());
   const days = Number(arg('days', 30)) || 30;
@@ -235,11 +243,23 @@ async function main() {
 
   if (!dry) {
     await fbPut('/rdg/fvRates/updatedAt', new Date().toISOString());
+    await writeChannelStatus({
+      ok: true,
+      at: new Date().toISOString(),
+      miamiDay: today,
+      window: { from, to },
+      venues: VENUES.length,
+      eventSetupsSaved: savedCount,
+      apiCalls: _chCallCount
+    });
   }
-  console.log(`[fv-rates-sync] Done: ${savedCount} event setups saved.`);
+  console.log(`[fv-rates-sync] Done: ${savedCount} event setups saved. Channel API calls this run: ${_chCallCount}.`);
 }
 
-main().catch(e => {
+main().catch(async e => {
   console.error('[fv-rates-sync] ERROR:', e.message);
+  if (!process.argv.includes('--dry')) {
+    await writeChannelStatus({ ok: false, at: new Date().toISOString(), error: e.message, apiCalls: _chCallCount });
+  }
   process.exit(1);
 });
