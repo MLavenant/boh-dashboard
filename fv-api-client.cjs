@@ -278,15 +278,15 @@ const BASEL_TRACKER = {
   }
 };
 
-function baselDatesFor(venue) {
-  const custom = BASEL_TRACKER.venueDates && BASEL_TRACKER.venueDates[venue.key];
-  return (custom && custom.length) ? custom : BASEL_TRACKER.dates;
+function baselDatesFor(venue, cfg = BASEL_TRACKER) {
+  const custom = cfg.venueDates && cfg.venueDates[venue.key];
+  return (custom && custom.length) ? custom : cfg.dates;
 }
 
-function baselUnionDates() {
+function baselUnionDates(cfg = BASEL_TRACKER) {
   const set = new Set();
-  for (const key of BASEL_TRACKER.venueKeys) {
-    for (const date of (BASEL_TRACKER.venueDates && BASEL_TRACKER.venueDates[key]) || BASEL_TRACKER.dates) set.add(date);
+  for (const key of cfg.venueKeys) {
+    for (const date of (cfg.venueDates && cfg.venueDates[key]) || cfg.dates) set.add(date);
   }
   return [...set].sort();
 }
@@ -333,7 +333,7 @@ function roundCells(map) {
   return Object.fromEntries(Object.entries(map).map(([k, c]) => [k, { revenue: round2(c.revenue), bookings: c.bookings }]));
 }
 
-async function baselVenue(venue) {
+async function baselVenue(venue, cfg = BASEL_TRACKER) {
   const apiKey = getApiKey(venue);
   if (!apiKey) throw new Error(`Missing ${venue.envKey}`);
   const names = new Map();
@@ -347,7 +347,7 @@ async function baselVenue(venue) {
   const nights = [];
   const channels = {};
   const refMap = new Map();
-  for (const date of baselDatesFor(venue)) {
+  for (const date of baselDatesFor(venue, cfg)) {
     const { bookings } = await listBookings(venue, { date });
     const keep = (bookings || []).filter(b => isCountableStatus(b.status || b.state));
     const djs = [...new Set(keep.map(b => String(b.event_name || '').trim()).filter(Boolean))];
@@ -382,27 +382,42 @@ async function baselVenue(venue) {
   };
 }
 
+/** NYE 2026-2027: MILA Mon Dec 28 - Sat Jan 2, Casa Neos Lounge Tue Dec 29 - Sun Jan 3, Beach Club NYE (Dec 30 - Jan 3). */
+const NYE_TRACKER = {
+  venueKeys: ['mila_lounge', 'casa_neos_lounge', 'casa_neos_bc'],
+  label: 'NYE 2026-2027',
+  venueName: 'All NYE venues',
+  dates: ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'],
+  venueDates: {
+    mila_lounge: ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'],
+    casa_neos_lounge: ['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'],
+    casa_neos_bc: ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']
+  }
+};
+
+async function getNyeTracker() { return buildReferralTracker(NYE_TRACKER); }
+
 /**
  * Basel sales per venue, same rule as forecast (accepted + not-completed price),
  * plus a breakdown by FourVenues referrer (referral_id → user name). Top-level fields
  * are the all-venue rollup; `venues` holds each venue's own nights and referrers.
  * MILA Lounge covers Tuesday–Sunday. Beach Club and CN Lounge stay Friday–Sunday.
  */
-async function getBaselTracker() {
+async function buildReferralTracker(cfg) {
   const venues = [];
   const errors = [];
-  for (const key of BASEL_TRACKER.venueKeys) {
+  for (const key of cfg.venueKeys) {
     const venue = VENUES.find(v => v.key === key);
     if (!venue) continue;
     try {
-      venues.push(await baselVenue(venue));
+      venues.push(await baselVenue(venue, cfg));
     } catch (e) {
       errors.push({ key: venue.key, name: venue.name, error: e.message });
     }
   }
-  if (!venues.length) throw new Error('Basel tracker: no venue could be pulled');
+  if (!venues.length) throw new Error(`${cfg.label} tracker: no venue could be pulled`);
 
-  const dates = baselUnionDates();
+  const dates = baselUnionDates(cfg);
   const nights = dates.map(date => {
     const byVenue = {};
     let revenue = 0, bookings = 0;
@@ -447,8 +462,8 @@ async function getBaselTracker() {
 
   return {
     updatedAt: new Date().toISOString(),
-    venue: 'All Basel venues',
-    label: BASEL_TRACKER.label,
+    venue: cfg.venueName || 'All venues',
+    label: cfg.label,
     dates: dates,
     methodology: 'FourVenues price · accepted + not completed',
     totalRevenue: round2(venues.reduce((s, v) => s + v.totalRevenue, 0)),
@@ -460,6 +475,8 @@ async function getBaselTracker() {
     errors
   };
 }
+
+async function getBaselTracker() { return buildReferralTracker(BASEL_TRACKER); }
 
 /** Ticket statuses that are not a sale (cancelled, refunded, never paid). */
 const TICKET_DEAD = new Set(['cancelled', 'canceled', 'refunded', 'expired', 'rejected', 'pending', 'failed', 'deleted']);
@@ -534,6 +551,7 @@ module.exports = {
   forecastFromBookings,
   getForecastActuals,
   getBaselTracker,
+  getNyeTracker,
   isCountableStatus,
   defaultDateRange,
   isoDate,
