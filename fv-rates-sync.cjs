@@ -68,10 +68,73 @@ function miamiDateOf(iso) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
 }
 
-async function chGet(urlPath, apiKey) {
-  const r = await fetch(CH_BASE + urlPath, { headers: { 'X-Api-Key': apiKey } });
-  if (!r.ok) throw new Error(`HTTP ${r.status} on ${urlPath}`);
-  return r.json();
+const CH_CACHE_TTL_MS = 10 * 60 * 1000;
+const CH_PACE_MS = 2000;
+const _chCache = new Map();
+const _chInFlight = new Map();
+let _chCallCount = 0;
+let _chLastCallAt = 0;
+
+function parseRetryAfterMs(headerVal) {
+  if (!headerVal) return null;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs * 1000, 60000);
+  const dt = Date.parse(headerVal);
+  if (Number.isFinite(dt)) return Math.min(Math.max(dt - Date.now(), 0), 60000);
+  return null;
+}
+
+async function chGet(urlPath, apiKey, { retries = 3 } = {}) {
+  const url = CH_BASE + urlPath;
+  const cacheKey = `${String(apiKey || '').slice(-8)}|${url}`;
+  const now = Date.now();
+  const hit = _chCache.get(cacheKey);
+  if (hit && hit.exp > now) return hit.data;
+  if (_chInFlight.has(cacheKey)) return _chInFlight.get(cacheKey);
+
+  const job = (async () => {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      const waitPace = CH_PACE_MS - (Date.now() - _chLastCallAt);
+      if (_chLastCallAt > 0 && waitPace > 0) await new Promise(r => setTimeout(r, waitPace));
+      _chLastCallAt = Date.now();
+      _chCallCount++;
+      const callNum = _chCallCount;
+      const ts = new Date().toISOString();
+      try {
+        const r = await fetch(url, { headers: { 'X-Api-Key': apiKey } });
+        console.log(`[FV-CH] ${ts} GET ${urlPath} -> ${r.status} (#${callNum})`);
+        if (!r.ok) {
+          const err = new Error(`HTTP ${r.status} on ${urlPath}`);
+          err.status = r.status;
+          if ((r.status === 429 || r.status >= 500) && attempt < retries) {
+            const raMs = parseRetryAfterMs(r.headers && r.headers.get && r.headers.get('retry-after'));
+            const waitMs = raMs != null ? raMs : (1000 * Math.pow(2, attempt - 1));
+            await new Promise(res => setTimeout(res, waitMs));
+            lastErr = err;
+            continue;
+          }
+          throw err;
+        }
+        const data = await r.json();
+        _chCache.set(cacheKey, { data, exp: Date.now() + CH_CACHE_TTL_MS });
+        return data;
+      } catch (e) {
+        lastErr = e;
+        if (e && e.status && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
+        if (attempt >= retries) throw e;
+        await new Promise(res => setTimeout(res, 1000 * Math.pow(2, attempt - 1)));
+      }
+    }
+    throw lastErr || new Error(`Channel API failed on ${urlPath}`);
+  })();
+
+  _chInFlight.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    _chInFlight.delete(cacheKey);
+  }
 }
 
 async function fbPut(fbPath, data) {
@@ -86,7 +149,7 @@ async function fbPut(fbPath, data) {
 
 async function main() {
   const today = miamiDateOf(new Date().toISOString());
-  const days = Number(arg('days', 14)) || 14;
+  const days = Number(arg('days', 30)) || 30;
   const from = arg('from', today);
   const to = arg('to', shiftDate(from, days));
   const dry = process.argv.includes('--dry');

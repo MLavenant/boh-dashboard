@@ -57,6 +57,14 @@ jobs:
           FV_RUN: ${{ github.event.inputs.fv || 'auto' }}
         run: node fv-refresh-api.cjs
 
+      - name: FourVenues tier rates (Channel API 30-day forward → Firebase)
+        continue-on-error: true
+        env:
+          FV_CH_KEY_MILA: ${{ secrets.FV_CH_KEY_MILA }}
+          FV_CH_KEY_CASA_NEOS_BC: ${{ secrets.FV_CH_KEY_CASA_NEOS_BC }}
+          FV_CH_KEY_CASA_NEOS_LOUNGE: ${{ secrets.FV_CH_KEY_CASA_NEOS_LOUNGE }}
+        run: node fv-rates-sync.cjs --days 30
+
       - name: Mark FourVenues failed if job crashed before status write
         if: failure()
         run: |
