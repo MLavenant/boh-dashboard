@@ -35,7 +35,7 @@ on:
 
 jobs:
   fourvenues-forecast:
-    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.job == 'both' || github.event.inputs.job == 'fourvenues')
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.job == 'both' || github.event.inputs.job == 'fourvenues'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -54,7 +54,7 @@ jobs:
           FV_API_KEY_MILA: ${{ secrets.FV_API_KEY_MILA }}
           FV_API_KEY_CASA_NEOS: ${{ secrets.FV_API_KEY_CASA_NEOS }}
           FV_API_KEY_CASA_NEOS_BC: ${{ secrets.FV_API_KEY_CASA_NEOS_BC }}
-          FV_RUN: ${{ github.event.inputs.fv || 'auto' }}
+          FV_RUN: ${{ github.event.inputs.fv || (github.event_name == 'schedule' && 'now') || 'auto' }}
         run: node fv-refresh-api.cjs
 
       - name: FourVenues tier rates (Channel API 30-day forward → Firebase)
@@ -101,9 +101,6 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "workflow_dispatch — Toast BS always runs (incl. Mon/Tue backfill)"
-          elif [ "$DOW" = "1" ] || [ "$DOW" = "2" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Mon/Tue ET — Toast BS scheduled run skipped"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -175,7 +172,7 @@ jobs:
   # Only sends when FourVenues scrapeStatus is OK for Miami today.
   forecast-flash-email:
     needs: [fourvenues-forecast]
-    if: always() && (needs.fourvenues-forecast.result == 'success' || needs.fourvenues-forecast.result == 'failure' || needs.fourvenues-forecast.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && always() && (needs.fourvenues-forecast.result == 'success' || needs.fourvenues-forecast.result == 'failure' || needs.fourvenues-forecast.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
