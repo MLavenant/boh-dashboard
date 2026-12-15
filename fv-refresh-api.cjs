@@ -342,9 +342,10 @@ async function claimPull(why) {
      Merged over what is already saved so older nights are kept. */
   try {
     const back = Math.max(3, Number(process.env.FV_TICKETS_BACK || 40) || 40);
+    const fwd = Math.max(14, Number(process.env.FV_TICKETS_FWD || 30) || 30);
     const now = new Date();
     const s = new Date(now); s.setDate(s.getDate() - back);
-    const e = new Date(now); e.setDate(e.getDate() + 14);
+    const e = new Date(now); e.setDate(e.getDate() + fwd);
     const iso = d => d.toISOString().slice(0, 10);
     const t = await getFvTickets({ start: iso(s), end: iso(e) });
     const prev = (await fbGetRetry('/rdg/fvTickets')) || {};
