@@ -203,11 +203,39 @@ async function captureAllVenues(toList, ccList, mode) {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await ensureSessionUnlocked(page);
     await page.waitForFunction((fn) => {
-      return typeof window[fn] === 'function'
-        && !!(window._fbReady || window._forecastLive);
+      if (typeof window[fn] !== 'function') return false;
+      if (!window._fbReady) return false;
+      const fl = window._forecastLive;
+      if (!fl || !fl.events || typeof fl.events !== 'object') return false;
+      const evs = Object.values(fl.events);
+      if (!evs.length) return false;
+      const revSum = evs.reduce((s, e) => s + Number((e && (e.totalRevenue || e.revenue || e.price)) || 0), 0);
+      if (!(revSum > 0)) return false;
+      if (!window._toastActuals || !Object.keys(window._toastActuals).length) return false;
+      return true;
     }, packFn, { timeout: 120000 });
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(3000);
     await ensureSessionUnlocked(page);
+
+    const loadedCheck = await page.evaluate(() => {
+      const fl = window._forecastLive || {};
+      const pv = fl.perVenue || {};
+      const perVenueSum = Object.values(pv).reduce((s, v) => s + Number((v && v.revenueSum) || 0), 0);
+      const evs = Object.values(fl.events || {});
+      const evSum = evs.reduce((s, e) => s + Number((e && (e.totalRevenue || e.revenue || e.price)) || 0), 0);
+      return {
+        updatedAt: fl.updatedAt || '',
+        miamiDay: fl.miamiDay || '',
+        eventCount: evs.length,
+        perVenueSum,
+        evSum,
+        toastKeys: Object.keys(window._toastActuals || {}).length
+      };
+    });
+    log(`Loaded data verified: events=${loadedCheck.eventCount}, fvSum=$${loadedCheck.perVenueSum || loadedCheck.evSum}, toastKeys=${loadedCheck.toastKeys}, updatedAt=${loadedCheck.updatedAt}`);
+    if (!((loadedCheck.perVenueSum || loadedCheck.evSum) > 0)) {
+      throw new Error('Refusing to send Forecast email: FourVenues revenue sum is $0 after page load');
+    }
 
     log(`Running dashboard pack (${packFn})…`);
     const pack = await page.evaluate(async ({ fn, opts }) => {
@@ -220,6 +248,11 @@ async function captureAllVenues(toList, ccList, mode) {
     if (!pack || !Array.isArray(pack.results) || pack.results.length < minResults) {
       const n = pack && pack.results ? pack.results.length : 0;
       throw new Error(`Incomplete forecast pack from Send-all path (${n} venues)`);
+    }
+    const renderedTotalActual = pack.results.reduce((s, r) => s + Number((r && (r.actual || r.bsActual || r.totalActual)) || 0), 0);
+    const hasNumericActualField = pack.results.some(r => r && (r.actual != null || r.bsActual != null || r.totalActual != null));
+    if (hasNumericActualField && !(renderedTotalActual > 0)) {
+      throw new Error('Refusing to send Forecast email: all venues rendered $0 BS Actual');
     }
     for (const r of pack.results) {
       if (!r.snapB64 || !r.pdfB64) {
@@ -399,6 +432,8 @@ function resolveAttempt(et) {
  * Returns the process exit code.
  */
 async function runUpdate2() {
+  log('Afternoon flash is retired. Nothing sent.');
+  return 0;
   const et = etParts();
   const day = et.date;
   const force = String(process.env.FORECAST_EMAIL_FORCE || '').trim() === '1';
@@ -470,7 +505,9 @@ async function runUpdate2() {
     /* Exactly the email the app builds under Forecast, with nothing added. */
     const html = String(pack.htmlBody || '');
     if (!html.includes('<p>Hi team,</p>')) throw new Error('Unexpected flash body (no greeting) — refusing to send');
-    await sendFlashEmail(pack, { to, cc: [], subject, html, live: !UPDATE2_TEST });
+    const u2Cc = UPDATE2_TEST ? [] : [ALERT_TO];
+    const u2To = UPDATE2_TEST ? to : to.filter(s => s.toLowerCase() !== ALERT_TO.toLowerCase());
+    await sendFlashEmail(pack, { to: u2To, cc: u2Cc, subject, html, live: !UPDATE2_TEST });
     if (!UPDATE2_TEST) {
       await fbPut(statusPath, { ...statusBase, ok: true, sent: true, subject, recipients: to.length, message: `Sent: ${subject}` });
     }
@@ -601,8 +638,10 @@ async function runUpdate2() {
   try {
     const live = day >= LIVE_FROM && FLASH_LIST.length > 0;
     if (day >= LIVE_FROM && !FLASH_LIST.length) throw new Error('No flash recipients: update2-recipients.txt is missing or empty on this PC');
-    /* Optional CC for the live flash (FORECAST_EMAIL_CC, ';' separated). Anyone in CC is taken out of To. */
-    const FLASH_CC = String(process.env.FORECAST_EMAIL_CC || '').split(/[;\r\n,]+/).map(s => s.trim()).filter(s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
+    /* Always CC Matthias on Forecast emails, plus any extra FORECAST_EMAIL_CC addresses. Anyone in CC is taken out of To. */
+    const rawCc = [ALERT_TO].concat(String(process.env.FORECAST_EMAIL_CC || '').split(/[;\r\n,]+/));
+    const ccSeen = new Set();
+    const FLASH_CC = rawCc.map(s => s.trim()).filter(s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)).filter(s => { const k = s.toLowerCase(); if (ccSeen.has(k)) return false; ccSeen.add(k); return true; });
     const ccLow = new Set(FLASH_CC.map(s => s.toLowerCase()));
     const toList = FLASH_LIST.filter(s => !ccLow.has(s.toLowerCase()));
     const pack = await captureAllVenues(live ? toList : undefined, live ? FLASH_CC : undefined);

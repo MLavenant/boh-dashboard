@@ -8,7 +8,10 @@
  *
  * Env:
  *   APPROVAL_NEWSLETTER_TO   default takuma@rivieradininggroup.com
- *   APPROVAL_NEWSLETTER_CC   optional, ';' separated
+ *   APPROVAL_NEWSLETTER_CC   optional, ';' separated. matthias@rivieradininggroup.com is always copied unless he is already a recipient.
+ *   APPROVAL_NEWSLETTER_NAME optional greeting (tests). Default Takuma, or Greg for the Super Owner email.
+ *   APPROVAL_NEWSLETTER_CADENCE  weekly (Monday, always) or daily (only while this audience still has something pending)
+ *   APPROVAL_NEWSLETTER_TEST=1   send, but do not mark the production week as already sent
  *   APPROVAL_NEWSLETTER_FORCE=1   send even if this week's email already went out
  *   FORECAST_DASHBOARD_URL   default https://mlavenant.github.io/rdg-dj/
  *   ALERT_TO                 failures go here (default matthias@rivieradininggroup.com)
@@ -28,13 +31,20 @@ const { ensureDataFresh } = require('./data-fresh.cjs');
 const FB_DB = 'rdg-dj-dashboard-default-rtdb.firebaseio.com';
 /* AUDIENCE=owner (Takuma, default) or super (the Super Owner version: only the nights above $30K / 5% of an over-budget month). */
 const AUDIENCE = String(process.env.APPROVAL_NEWSLETTER_AUDIENCE || 'owner').trim().toLowerCase() === 'super' ? 'super' : 'owner';
-const STATUS_PATH = AUDIENCE === 'super' ? '/rdg/scrapeStatus/approvalNewsletterSuper' : '/rdg/scrapeStatus/approvalNewsletter';
+const CADENCE = String(process.env.APPROVAL_NEWSLETTER_CADENCE || 'weekly').trim().toLowerCase() === 'daily' ? 'daily' : 'weekly';
+const STATUS_PATH = (CADENCE === 'daily'
+  ? (AUDIENCE === 'super' ? '/rdg/scrapeStatus/approvalNewsletterSuperDaily' : '/rdg/scrapeStatus/approvalNewsletterDaily')
+  : (AUDIENCE === 'super' ? '/rdg/scrapeStatus/approvalNewsletterSuper' : '/rdg/scrapeStatus/approvalNewsletter'));
 const DASH_URL = (process.env.FORECAST_DASHBOARD_URL || 'https://mlavenant.github.io/rdg-dj/').replace(/\/?$/, '/');
 const ALERT_TO = (process.env.ALERT_TO || 'matthias@rivieradininggroup.com').trim();
+const COPY_ALWAYS = 'matthias@rivieradininggroup.com';
 const TO = String(process.env.APPROVAL_NEWSLETTER_TO || 'takuma@rivieradininggroup.com').split(/[;,]/).map(s => s.trim()).filter(Boolean);
 const CC = String(process.env.APPROVAL_NEWSLETTER_CC || '').split(/[;,]/).map(s => s.trim()).filter(Boolean);
+if (!TO.concat(CC).some(s => s.toLowerCase() === COPY_ALWAYS)) CC.push(COPY_ALWAYS);
 const FORCE = String(process.env.APPROVAL_NEWSLETTER_FORCE || '').trim() === '1';
 const DRY = String(process.env.APPROVAL_NEWSLETTER_DRY || '').trim() === '1';
+const TEST = String(process.env.APPROVAL_NEWSLETTER_TEST || '').trim() === '1';
+const GREET_NAME = String(process.env.APPROVAL_NEWSLETTER_NAME || '').trim();
 const SUPER_NAME = 'Greg';
 
 function log(msg) { console.log(`[approval-newsletter ${new Date().toISOString()}] ${msg}`); }
@@ -158,7 +168,8 @@ function buildEmail(s, et) {
   let h = `<div style="${font}">`;
   h += `<p style="margin:0 0 4px;font-size:12px;color:#8e8e93;text-transform:uppercase;letter-spacing:.06em">Live Entertainment App &middot; Finance Approval${isSuper ? ' &middot; Super Owner' : ''}</p>`;
   h += `<p style="margin:0 0 14px;font-size:18px;font-weight:800">Approval as of Week ${wk.week} <span style="font-weight:600;color:#8e8e93;font-size:13px">&middot; ${esc(label)}</span></p>`;
-  h += `<p>Hi ${isSuper ? SUPER_NAME : 'Takuma'},</p>`;
+  const greet = GREET_NAME || (isSuper ? SUPER_NAME : 'Takuma');
+  h += `<p>Hi ${esc(greet)},</p>`;
 
   const summaryLink = link({ view: 'finance' });
   if (s.owner === 0 && s.superOwner === 0) {
@@ -223,7 +234,10 @@ function buildEmail(s, et) {
   if (isSuper && s.tbdHeld > 0) {
     h += `<p style="font-size:12px;color:#6b7280">Not counted: ${s.tbdHeld} performance${s.tbdHeld === 1 ? '' : 's'} with the DJ still TBD. ${s.tbdHeld === 1 ? 'It stays' : 'They stay'} pending in the app and will show up here as soon as a DJ is named.</p>`;
   }
-  h += `<p style="margin-top:22px;font-size:11px;color:#8e8e93">Sent automatically every Monday morning by the Live Entertainment App. Fees under $5,000 are approved on their own and are not counted.</p>`;
+  const cadenceNote = CADENCE === 'daily'
+    ? 'Sent each morning while performances are waiting for your approval. The weekly email still goes out every Monday.'
+    : 'Sent every Monday at 10:00 AM ET.';
+  h += `<p style="margin-top:22px;font-size:11px;color:#8e8e93">${cadenceNote} Fees under $5,000 are approved on their own and are not counted.</p>`;
   h += '</div>';
   return { subject, html: h, week: wk.week };
 }
@@ -246,7 +260,11 @@ async function sendAlert(reason) {
 
   let prev = null;
   try { prev = await fb('GET', STATUS_PATH); } catch (e) { log(`Status read warn: ${e.message}`); }
-  if (!FORCE && prev && prev.weekKey === weekKey && prev.sent === true) {
+  if (!TEST && !FORCE && CADENCE === 'daily' && prev && prev.miamiDay === et && prev.sent === true) {
+    log('Today\'s reminder already sent — skip (APPROVAL_NEWSLETTER_FORCE=1 to resend)');
+    process.exit(0);
+  }
+  if (!TEST && !FORCE && CADENCE !== 'daily' && prev && prev.weekKey === weekKey && prev.sent === true) {
     log('This week\'s email already sent — skip (APPROVAL_NEWSLETTER_FORCE=1 to resend)');
     process.exit(0);
   }
@@ -258,6 +276,11 @@ async function sendAlert(reason) {
       if (!gate.ok) log(`Data older than 45 min (${gate.reason}). Sending the latest saved data; no pull started.`);
     }
     const summary = await readSummary();
+    const mine = AUDIENCE === 'super' ? summary.superOwner : summary.owner;
+    if (CADENCE === 'daily' && !(mine > 0)) {
+      log(`Nothing pending for the ${AUDIENCE} — daily reminder not sent`);
+      process.exit(0);
+    }
     const mail = buildEmail(summary, et);
     if (DRY) {
       const out = path.join(__dirname, 'logs', 'approval-newsletter-preview.html');
@@ -267,6 +290,10 @@ async function sendAlert(reason) {
       process.exit(0);
     }
     outlookSend({ to: TO, cc: CC, subject: mail.subject, html: mail.html });
+    if (TEST) {
+      log(`TEST send OK (production schedule not marked): ${mail.subject}`);
+      process.exit(0);
+    }
     await fb('PUT', STATUS_PATH, {
       sent: true, weekKey, miamiDay: et, at: new Date().toISOString(),
       atLocal: new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }),

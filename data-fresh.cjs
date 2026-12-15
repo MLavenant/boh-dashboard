@@ -48,13 +48,22 @@ function check(name, s, maxAgeMin, needToday) {
 }
 
 async function snapshot(maxAgeMin, since) {
-  const [fv, toast] = await Promise.all([readStatus('fourvenues'), readStatus('toast')]);
-  const probs = [check('FourVenues', fv, maxAgeMin, true), check('Toast', toast, maxAgeMin, false)];
+  const [fv, fvCh, toast] = await Promise.all([
+    readStatus('fourvenues'),
+    readStatus('fourvenuesChannel'),
+    readStatus('toast')
+  ]);
+  const probs = [
+    check('FourVenues', fv, maxAgeMin, true),
+    check('FourVenues Channel API', fvCh, maxAgeMin, true),
+    check('Toast', toast, maxAgeMin, false)
+  ];
   if (since) {
     if (fv && Date.parse(fv.at || '') < since) probs[0] = probs[0] || 'FourVenues not updated since the refresh started';
-    if (toast && Date.parse(toast.at || '') < since) probs[1] = probs[1] || 'Toast not updated since the refresh started';
+    if (fvCh && Date.parse(fvCh.at || '') < since) probs[1] = probs[1] || 'FourVenues Channel API not updated since the refresh started';
+    if (toast && Date.parse(toast.at || '') < since) probs[2] = probs[2] || 'Toast not updated since the refresh started';
   }
-  return { fv, toast, problems: probs.filter(Boolean) };
+  return { fv, fvCh, toast, problems: probs.filter(Boolean) };
 }
 
 function dispatch() {
