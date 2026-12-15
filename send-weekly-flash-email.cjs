@@ -161,15 +161,36 @@ async function capturePack() {
   const inlinePaths = [];
   for (const inl of (pack.inlines || [])) {
     const fp = path.join(tmpDir, inl.filename || `${inl.cid}.jpg`);
-    fs.writeFileSync(fp, Buffer.from(inl.base64, 'base64'));
+    const buf = Buffer.from(inl.base64 || '', 'base64');
+    if (buf.length < 5000 || buf[0] !== 0xFF || buf[1] !== 0xD8) {
+      throw new Error(`Invalid or empty inline JPEG (${inl.filename || inl.cid}): ${buf.length} bytes`);
+    }
+    fs.writeFileSync(fp, buf);
+    if (!fs.existsSync(fp) || fs.statSync(fp).size < 5000) {
+      throw new Error(`Inline JPEG failed to write on disk: ${fp}`);
+    }
     inlinePaths.push({ cid: inl.cid, path: fp });
+  }
+  if (inlinePaths.length < 3) {
+    throw new Error(`Expected 3 inline location summaries, got ${inlinePaths.length}`);
   }
   const attachmentPaths = [];
   for (const att of (pack.attachments || [])) {
     const fp = path.join(tmpDir, att.filename || 'Weekly-Flash.pdf');
-    fs.writeFileSync(fp, Buffer.from(att.base64, 'base64'));
+    const buf = Buffer.from(att.base64 || '', 'base64');
+    if (buf.length < 10000 || buf.slice(0, 5).toString('ascii') !== '%PDF-') {
+      throw new Error(`Invalid or empty PDF attachment (${att.filename || 'Weekly-Flash.pdf'}): ${buf.length} bytes`);
+    }
+    fs.writeFileSync(fp, buf);
+    if (!fs.existsSync(fp) || fs.statSync(fp).size < 10000) {
+      throw new Error(`PDF attachment failed to write on disk: ${fp}`);
+    }
     attachmentPaths.push(fp);
   }
+  if (!attachmentPaths.length) {
+    throw new Error('Refusing to send Weekly Flash email: no PDF attachment verified on disk');
+  }
+  log(`Attachments verified on disk: ${attachmentPaths.length} PDF + ${inlinePaths.length} inline JPEGs`);
 
   const toList = TEST ? [ALERT_TO] : (pack.to || []);
   const ccSet = new Set((pack.cc || []).map(s => s.trim()).filter(Boolean));

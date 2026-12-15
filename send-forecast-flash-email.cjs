@@ -212,6 +212,7 @@ async function captureAllVenues(toList, ccList, mode) {
       const revSum = evs.reduce((s, e) => s + Number((e && (e.totalRevenue || e.revenue || e.price)) || 0), 0);
       if (!(revSum > 0)) return false;
       if (!window._toastActuals || !Object.keys(window._toastActuals).length) return false;
+      if (!window._fvTickets || !window._fvTickets.byVenueDate) return false;
       return true;
     }, packFn, { timeout: 120000 });
     await page.waitForTimeout(3000);
@@ -329,12 +330,30 @@ async function sendFlashEmail(pack, o) {
       if (!r.cid || !r.snapB64) throw new Error('Missing CID snap for ' + (r.venue || '?'));
       const snapName = `${r.short || 'venue'}-snap.jpg`;
       const snapPath = path.join(tmp, snapName);
-      fs.writeFileSync(snapPath, Buffer.from(r.snapB64, 'base64'));
+      const snapBuf = Buffer.from(r.snapB64, 'base64');
+      if (snapBuf.length < 5000 || snapBuf[0] !== 0xFF || snapBuf[1] !== 0xD8) {
+        throw new Error(`Invalid or empty inline JPEG for ${r.venue || '?'}: ${snapBuf.length} bytes`);
+      }
+      fs.writeFileSync(snapPath, snapBuf);
+      if (!fs.existsSync(snapPath) || fs.statSync(snapPath).size < 5000) {
+        throw new Error(`Inline JPEG failed to write on disk for ${r.venue || '?'}`);
+      }
       inlinePaths.push(`${snapPath}|${r.cid}`);
       const pdfPath = path.join(tmp, r.pdfName);
-      fs.writeFileSync(pdfPath, Buffer.from(r.pdfB64, 'base64'));
+      const pdfBuf = Buffer.from(r.pdfB64, 'base64');
+      if (pdfBuf.length < 10000 || pdfBuf.slice(0, 5).toString('ascii') !== '%PDF-') {
+        throw new Error(`Invalid or empty PDF attachment for ${r.venue || '?'}: ${pdfBuf.length} bytes`);
+      }
+      fs.writeFileSync(pdfPath, pdfBuf);
+      if (!fs.existsSync(pdfPath) || fs.statSync(pdfPath).size < 10000) {
+        throw new Error(`PDF attachment failed to write on disk for ${r.venue || '?'}`);
+      }
       attachmentPaths.push(pdfPath);
     });
+    if (inlinePaths.length !== pack.results.length || attachmentPaths.length !== pack.results.length) {
+      throw new Error(`Attachment count mismatch: ${inlinePaths.length} snaps, ${attachmentPaths.length} PDFs for ${pack.results.length} venues`);
+    }
+    log(`Attachments verified on disk: ${attachmentPaths.length} PDFs + ${inlinePaths.length} inline JPEGs`);
     if (!inlinePaths.length) throw new Error('No inline CID images — refusing send');
     outlookSend({
       to: toList,
