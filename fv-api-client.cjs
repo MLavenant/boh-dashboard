@@ -451,6 +451,7 @@ const NYE_TRACKER = {
 
 async function getNyeTracker() { return buildReferralTracker(NYE_TRACKER); }
 
+
 /**
  * Basel sales per venue, same rule as forecast (accepted + not-completed price),
  * plus a breakdown by FourVenues referrer (referral_id → user name). Top-level fields
@@ -606,6 +607,7 @@ module.exports = {
   getForecastActuals,
   getBaselTracker,
   getNyeTracker,
+  NYE_TRACKER,
   isCountableStatus,
   defaultDateRange,
   isoDate,
