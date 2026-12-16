@@ -386,8 +386,22 @@ async function baselVenue(venue, cfg = BASEL_TRACKER) {
   const nights = [];
   const channels = {};
   const refMap = new Map();
-  for (const date of baselDatesFor(venue, cfg)) {
-    const { bookings } = await listBookings(venue, { date });
+  const dates = baselDatesFor(venue, cfg);
+  // Forecast rule (same as getForecastActuals): one range pull, deduped by booking id,
+  // bucketed by the booking's own event date. Keeps NYE tracker dollars equal to the forecast.
+  let bookingsByDate = null;
+  if (cfg.bucketByEventDate && dates.length) {
+    const { bookings } = await listBookings(venue, { start: dates[0], end: dates[dates.length - 1] });
+    bookingsByDate = new Map(dates.map(d => [d, []]));
+    for (const b of bookings || []) {
+      const d = bookingEventDate(b);
+      if (bookingsByDate.has(d)) bookingsByDate.get(d).push(b);
+    }
+  }
+  for (const date of dates) {
+    let bookings;
+    if (bookingsByDate) bookings = bookingsByDate.get(date) || [];
+    else ({ bookings } = await listBookings(venue, { date }));
     const keep = (bookings || []).filter(b => isCountableStatus(b.status || b.state));
     const djs = [...new Set(keep.map(b => String(b.event_name || '').trim()).filter(Boolean))];
     let revenue = 0;
@@ -426,6 +440,7 @@ const NYE_TRACKER = {
   venueKeys: ['mila_lounge', 'casa_neos_lounge', 'casa_neos_bc'],
   label: 'NYE 2026-2027',
   venueName: 'All NYE venues',
+  bucketByEventDate: true,
   dates: ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'],
   venueDates: {
     mila_lounge: ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'],
