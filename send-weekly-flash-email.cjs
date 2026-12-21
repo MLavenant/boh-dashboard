@@ -155,6 +155,14 @@ async function capturePack() {
     }
   }
 
+  // Data gate (same rule as the forecast email): never send unless FourVenues AND Toast were freshly pulled.
+  if (!TEST) {
+    const { ensureDataFresh } = require('./data-fresh.cjs');
+    const fresh = await ensureDataFresh({ maxAgeMin: 45, waitMin: 12 });
+    if (!fresh.ok) throw new Error(`Data not fresh, Weekly Flash NOT sent: ${fresh.reason}`);
+    log(`Data gate OK (FourVenues ${fresh.fv && fresh.fv.at}, Toast ${fresh.toast && fresh.toast.at}, dispatched=${fresh.dispatched}).`);
+  }
+
   log('Capturing Weekly Flash email pack from live dashboard...');
   const pack = await capturePack();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdg-wflash-files-'));
