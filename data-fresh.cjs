@@ -35,6 +35,21 @@ function readStatus(key) {
   });
 }
 
+/* The NYE tracker has no scrapeStatus entry; its own updatedAt is the pull time. Checked until NYE week is over. */
+const NYE_LAST_DAY = '2027-01-03';
+function readNye() {
+  if (miamiDay() > NYE_LAST_DAY) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const req = https.get({ host: FB_DB, path: `/rdg/nyeTracker/updatedAt.json?_=${Date.now()}`, timeout: 20000 }, (res) => {
+      let b = '';
+      res.on('data', d => { b += d; });
+      res.on('end', () => { try { const at = JSON.parse(b); resolve(at ? { ok: true, at } : null); } catch (_) { resolve(null); } });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
 function check(name, s, maxAgeMin, needToday) {
   if (!s) return `${name} status missing`;
   if (s.ok === false) return `${name} failed: ${s.error || s.message || 'ok=false'}`;
@@ -48,20 +63,23 @@ function check(name, s, maxAgeMin, needToday) {
 }
 
 async function snapshot(maxAgeMin, since) {
-  const [fv, fvCh, toast] = await Promise.all([
+  const [fv, fvCh, toast, nye] = await Promise.all([
     readStatus('fourvenues'),
     readStatus('fourvenuesChannel'),
-    readStatus('toast')
+    readStatus('toast'),
+    readNye()
   ]);
   const probs = [
     check('FourVenues', fv, maxAgeMin, true),
     check('FourVenues Channel API', fvCh, maxAgeMin, true),
-    check('Toast', toast, maxAgeMin, false)
+    check('Toast', toast, maxAgeMin, false),
+    miamiDay() > NYE_LAST_DAY ? '' : check('NYE Tracker', nye, maxAgeMin, false)
   ];
   if (since) {
     if (fv && Date.parse(fv.at || '') < since) probs[0] = probs[0] || 'FourVenues not updated since the refresh started';
     if (fvCh && Date.parse(fvCh.at || '') < since) probs[1] = probs[1] || 'FourVenues Channel API not updated since the refresh started';
     if (toast && Date.parse(toast.at || '') < since) probs[2] = probs[2] || 'Toast not updated since the refresh started';
+    if (nye && Date.parse(nye.at || '') < since) probs[3] = probs[3] || 'NYE Tracker not updated since the refresh started';
   }
   return { fv, fvCh, toast, problems: probs.filter(Boolean) };
 }
