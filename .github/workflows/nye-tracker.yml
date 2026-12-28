@@ -3,6 +3,9 @@ name: NYE Tracker
 # FourVenues NYE 2026-2027 sales only (referrers, channels, nights). Does not refresh forecast or Toast.
 on:
   workflow_dispatch:
+  schedule:
+    # Auto-refresh so referrers/bookings never go stale during NYE week
+    - cron: "*/30 * * * *"
 
 jobs:
   nye:
