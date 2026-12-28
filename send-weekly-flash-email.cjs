@@ -104,6 +104,29 @@ Write-Output 'OUTLOOK_SENT_OK'
   }
 }
 
+/* Per-table and tier detail (nightData) has no schedule of its own. Refresh the last 10 nights and wait for it.
+   A failure is logged and does not stop the email: totals come from the main Toast pull. */
+async function refreshNightDetail() {
+  const started = Date.now() - 5000;
+  try {
+    const r = spawnSync('gh', ['workflow', 'run', 'RDG Night DATA', '--repo', 'MLavenant/boh-dashboard'], { encoding: 'utf8', timeout: 60000, windowsHide: true });
+    if (r.status !== 0) throw new Error(String(r.stderr || r.error || 'gh failed').trim());
+    log('Night detail refresh started.');
+    const deadline = Date.now() + 10 * 60000;
+    while (Date.now() < deadline) {
+      await new Promise(res => setTimeout(res, 15000));
+      const s = await fbGet('/rdg/scrapeStatus/nightData');
+      if (s && Date.parse(s.at || '') >= started) {
+        log(`Night detail ${s.ok ? 'OK' : 'finished with errors'}: ${s.from} to ${s.to}, ${s.toastNights} Toast nights, ${s.fvNights} FourVenues nights, ${s.failed} failed.`);
+        return;
+      }
+    }
+    log('WARNING: night detail not refreshed within 10 minutes. Continuing.');
+  } catch (e) {
+    log('WARNING: night detail refresh failed: ' + (e.message || e));
+  }
+}
+
 async function capturePack() {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -163,6 +186,7 @@ async function capturePack() {
     log(`Data gate OK (FourVenues ${fresh.fv && fresh.fv.at}, Toast ${fresh.toast && fresh.toast.at}, dispatched=${fresh.dispatched}).`);
   }
 
+  await refreshNightDetail();
   log('Capturing Weekly Flash email pack from live dashboard...');
   const pack = await capturePack();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdg-wflash-files-'));
