@@ -160,6 +160,8 @@ function isCnlOctFloor(dateStr) {
  * ------------------------------------------------------------------------------------------- */
 const BASEL_BC_FIRST = '2026-12-04';
 const BASEL_BC_LAST = '2026-12-06';
+/* NYE Parcel nights at Casa Neos Beach Club (Dec 30 Dixon, Dec 31 Carlita) use the same 45-table Parcel floor plan (P61-P79). */
+const PARCEL_EXTRA_DATES = new Set(['2026-12-30', '2026-12-31']);
 
 const VIP_TIER_MAP_BASEL = {
   ESSENTIAL: { tables: new Set(['24','25','26','27']), minPerTable: 14000 },
@@ -179,7 +181,9 @@ const BASEL_BC_TABLES = new Set(
 );
 
 function isBaselBeach(venueKey, dateStr) {
-  return venueKey === 'casa_neos' && String(dateStr || '') >= BASEL_BC_FIRST && String(dateStr || '') <= BASEL_BC_LAST;
+  if (venueKey !== 'casa_neos') return false;
+  const d = String(dateStr || '');
+  return (d >= BASEL_BC_FIRST && d <= BASEL_BC_LAST) || PARCEL_EXTRA_DATES.has(d);
 }
 
 /**
